@@ -40,6 +40,7 @@ import { ScreenFit } from '../UI/ScreenFit';
 import { JuiceKit } from '../UI/JuiceKit';
 import { HudSafeArea } from '../UI/HudSafeArea';
 import { LadderManager } from '../Ladder/LadderManager';
+import { DisasterBackdrop } from '../UI/DisasterBackdrop';
 import { AndroidBack } from '../UI/AndroidBack';
 import { LadderContent } from '../Ladder/LadderContent';
 import { isMilestone, winEarnsPull } from '../Ladder/LadderContentSchema';
@@ -815,8 +816,16 @@ export class GameScene extends Component {
             if (url) sync.applyCoinSkin(coin, { default: url, idle: url, aim: url, shot: url, hitted: url });
             else CoinController.applyMemeAppearance(coin, memeKey);
         };
-        // Difficulty, board size, obstacles and passes follow the saved win streak (ladder.json, n8n-publishable).
-        const streak = MemeCollectionManager.streak;
+        // Difficulty, board size, obstacles and passes follow the saved win streak (or ?ladderStreak=N for tier testing).
+        let streak = MemeCollectionManager.streak;
+        try {
+            const q = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : null;
+            const rawStreak = q?.get('ladderStreak');
+            if (rawStreak !== null && rawStreak !== undefined && rawStreak !== '') {
+                const parsed = Number(rawStreak);
+                if (Number.isFinite(parsed) && parsed >= 0) streak = Math.floor(parsed);
+            }
+        } catch { /* native */ }
         this._ladder.applyTier(
             LadderContent.tierFor(streak),
             LadderContent.tierIndex(streak),
@@ -1064,6 +1073,7 @@ export class GameScene extends Component {
 
     /** 按关卡 JSON 配置初始化桌面、硬币、障碍物、陷阱 */
     private _initFromLevel(data: LevelData | null): void {
+        DisasterBackdrop.clear(this.gameLogic?.node?.parent);
         if (!data) {
             this.startNewRound();
             return;

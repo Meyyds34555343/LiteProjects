@@ -200,8 +200,8 @@ export class LadderManager extends Component {
 
     public startGame(): void {
         if (!this._gl || this._result) return;
-        // First time in Ladder: show 2 quick watchable example rounds (skippable anytime).
-        if (!this._hasSeenDemo()) {
+        // First time in Ladder (at streak 0): show 2 quick watchable example rounds (skippable anytime).
+        if (this._streak === 0 && !this._hasSeenDemo()) {
             this._startDemo(1);
             return;
         }
@@ -1052,15 +1052,16 @@ export class LadderManager extends Component {
         }
 
         // Dragon fire lanes (harder ranks): deterministic gust strips coins roll through, never start in.
-        const fireW = 300;
-        const fireH = 72;
-        const angles = [0, 90, 180, -90];
+        const fireW = 285;
+        const fireH = 74;
+        const angles = [0, 180, 18, -18];
+        const solidOnly = () => [reserved[0], ...this._obstacles.filter((o) => o.r > 0)];
         for (let i = 0; i < (tier.fire ?? 0); i++) {
-            const p = this._freeSpot(placed(), fireW / 2 + r, maxX * 0.75, maxY * 0.7);
+            const p = this._freeSpot(solidOnly(), fireH + r * 0.8, maxX * 0.82, maxY * 0.8);
             if (!p) break;
             const angle = angles[Math.floor(Math.random() * angles.length)];
             gl.spawnSlideAt(p.x, p.y, fireW, fireH, angle, 36, 'fire');
-            this._obstacles.push({ x: p.x, y: p.y, r: -(fireW / 2) });
+            this._obstacles.push({ x: p.x, y: p.y, r: -fireH });
         }
     }
 

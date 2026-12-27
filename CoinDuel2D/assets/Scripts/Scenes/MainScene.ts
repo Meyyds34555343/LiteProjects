@@ -151,11 +151,11 @@ export class MainScene extends Component {
         }
     }
 
-    /** True once Level Mode stage LADDER_UNLOCK_STAGE is cleared (or `?unlockLadder=1` for testing). */
+    /** True once Level Mode stage LADDER_UNLOCK_STAGE is cleared (or `?unlockLadder=1` / `?ladderStreak=N` for testing). */
     public static isLadderUnlocked(): boolean {
         try {
             const q = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : null;
-            if (q?.get('unlockLadder') === '1') return true;
+            if (q?.get('unlockLadder') === '1' || q?.has('ladderStreak')) return true;
         } catch { /* native */ }
         return CampaignProgress.getStars(LADDER_UNLOCK_STAGE) > 0;
     }
