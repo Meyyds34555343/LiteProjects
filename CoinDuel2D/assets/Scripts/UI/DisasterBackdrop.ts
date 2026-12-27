@@ -117,7 +117,7 @@ export class DisasterBackdrop extends Component {
 
         if (set.has('volcano')) {
             // Single erupting volcano in the bottom-left corner
-            out.push({ id: 'volcano', x: -475, y: -190, w: 260, h: 260, angle: 3, opacity: 155 });
+            out.push({ id: 'volcano', x: -470, y: -185, w: 265, h: 265, angle: 3, opacity: 170 });
         }
 
         if (set.has('dragon')) {
@@ -178,7 +178,6 @@ export class DisasterBackdrop extends Component {
 
     private _build(ids: string[]): void {
         this._clear();
-        this._drawCatastropheWash(ids);
         const placements = this._expandPlacements(ids);
         placements.forEach((p, i) => {
             const n = new Node(`Disaster_${p.id}_${i}`);
@@ -198,7 +197,7 @@ export class DisasterBackdrop extends Component {
                 const sp = n.addComponent(Sprite);
                 sp.sizeMode = Sprite.SizeMode.CUSTOM;
                 sp.spriteFrame = sf;
-                tween(op).delay(0.06 * i).to(0.45, { opacity: targetOpacity }).start();
+                op.opacity = targetOpacity;
                 this._idle(n, p, i);
             });
         });
