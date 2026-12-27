@@ -110,59 +110,41 @@ export class DisasterBackdrop extends Component {
         this._washNode = null;
     }
 
-    /** Expand the tier's scenery list into a full catastrophic kid-sketchbook panorama on the 1280×720 paper. */
+    /** Place one clean kid-crayon drawing per scenery id around the edges of the 1280×720 paper. */
     private _expandPlacements(ids: string[]): Placement[] {
         const set = new Set(ids);
-        const epic = ids.length >= 4; // Diamond / high catastrophe gets twin dragons & triple volcanoes
-        const mid = ids.length >= 2;
         const out: Placement[] = [];
 
         if (set.has('volcano')) {
-            // Giant primary erupting volcano on bottom-left horizon + twin volcano on bottom-right
-            out.push({ id: 'volcano', x: -460, y: -182, w: 295, h: 295, angle: 3, opacity: 175 });
-            if (mid) {
-                out.push({ id: 'volcano', x: 465, y: -188, w: 265, h: 265, angle: -4, flipX: true, opacity: 170 });
-            }
-            if (epic) {
-                // Distant third volcano erupting on the upper-left mountain ridge
-                out.push({ id: 'volcano', x: -255, y: 175, w: 205, h: 205, angle: 5, opacity: 150 });
-            }
+            // Single erupting volcano in the bottom-left corner
+            out.push({ id: 'volcano', x: -475, y: -190, w: 260, h: 260, angle: 3, opacity: 155 });
         }
 
         if (set.has('dragon')) {
-            // Swooping fire-breathing crayon dragons across the upper sky
-            out.push({ id: 'dragon', x: -355, y: 248, w: 420, h: 116, angle: -10, opacity: 180 });
-            if (mid) {
-                out.push({ id: 'dragon', x: 355, y: 242, w: 395, h: 110, angle: 10, flipX: true, opacity: 175 });
-            }
+            // Single fire-breathing dragon in the top-left sky
+            out.push({ id: 'dragon', x: -365, y: 252, w: 360, h: 100, angle: -8, opacity: 155 });
         }
 
         if (set.has('meteor')) {
-            out.push({ id: 'meteor', x: 115, y: 215, w: 235, h: 235, angle: -6, opacity: 168 });
-            if (epic) {
-                out.push({ id: 'meteor', x: -95, y: 232, w: 175, h: 175, angle: -12, opacity: 152 });
-            }
+            out.push({ id: 'meteor', x: 245, y: 225, w: 205, h: 205, angle: -6, opacity: 148 });
         }
 
         if (set.has('tornado')) {
-            out.push({ id: 'tornado', x: 505, y: 42, w: 245, h: 280, angle: 6, opacity: 168 });
+            out.push({ id: 'tornado', x: 515, y: -40, w: 220, h: 255, angle: 5, opacity: 148 });
         }
 
         if (set.has('tsunami')) {
-            out.push({ id: 'tsunami', x: -492, y: 38, w: 270, h: 230, angle: -4, opacity: 165 });
+            out.push({ id: 'tsunami', x: -505, y: 55, w: 235, h: 200, angle: -4, opacity: 145 });
         }
 
         if (set.has('storm')) {
-            out.push({ id: 'storm', x: -10, y: 268, w: 175, h: 175, angle: -3, opacity: 160 });
-            if (epic) {
-                out.push({ id: 'storm', x: 240, y: -225, w: 150, h: 150, angle: 4, opacity: 140 });
-            }
+            out.push({ id: 'storm', x: 500, y: 240, w: 165, h: 165, angle: -3, opacity: 142 });
         }
 
         return out;
     }
 
-    /** Crayon sky fire, bubbling lava border, scorched cracks & ember sparks drawn directly on the paper. */
+    /** Light crayon horizon accents along the outer margin so the center board stays clean. */
     private _drawCatastropheWash(ids: string[]): void {
         const wash = new Node('CatastropheCrayonWash');
         wash.layer = this.node.layer;
@@ -174,79 +156,21 @@ export class DisasterBackdrop extends Component {
         const level = Math.min(1, ids.length / 5);
         const hasFire = ids.includes('volcano') || ids.includes('dragon') || ids.includes('meteor');
 
-        // 1. Warm apocalyptic crayon paper tint around top & bottom margins
         if (hasFire) {
-            g.fillColor = new Color(255, 128, 48, Math.round(22 + 28 * level));
-            g.rect(-628, 180, 1256, 168);
+            // Soft warm tint only at the very top/bottom edge
+            g.fillColor = new Color(255, 138, 56, Math.round(12 + 14 * level));
+            g.rect(-628, 250, 1256, 98);
             g.fill();
-            g.fillColor = new Color(235, 74, 32, Math.round(20 + 26 * level));
-            g.rect(-628, -348, 1256, 125);
-            g.fill();
-        } else {
-            g.fillColor = new Color(96, 118, 152, Math.round(22 + 20 * level));
-            g.rect(-628, 190, 1256, 158);
-            g.fill();
-        }
 
-        // 2. Kid-crayon zigzag fire/sky strokes along the top horizon & bubbling lava river along the bottom
-        if (hasFire) {
-            g.strokeColor = new Color(232, 82, 34, Math.round(85 + 65 * level));
-            g.lineWidth = 5;
-            for (let row = 0; row < 3; row++) {
-                const baseY = 292 + row * 18;
-                g.moveTo(-615, baseY);
-                for (let x = -585; x <= 615; x += 34) {
-                    const jag = ((x * 17 + row * 31) % 19) - 9;
-                    g.lineTo(x, baseY + jag);
-                }
-                g.stroke();
-            }
-
-            // Bubbling crayon lava waves along bottom margin
-            g.strokeColor = new Color(242, 98, 28, Math.round(95 + 70 * level));
-            g.lineWidth = 6;
-            g.moveTo(-615, -326);
-            for (let x = -590; x <= 615; x += 28) {
-                const wave = Math.sin(x * 0.045) * 11;
-                g.lineTo(x, -326 + wave);
-            }
-            g.stroke();
-
-            g.strokeColor = new Color(255, 186, 42, Math.round(90 + 60 * level));
-            g.lineWidth = 4;
-            g.moveTo(-615, -338);
-            for (let x = -590; x <= 615; x += 26) {
-                const wave = Math.cos(x * 0.05) * 8;
-                g.lineTo(x, -338 + wave);
-            }
-            g.stroke();
-        }
-
-        // 3. Hand-drawn crayon ground cracks & flying glowing embers across the page
-        if (ids.length >= 3) {
-            g.strokeColor = new Color(150, 56, 28, Math.round(70 + 45 * level));
-            g.lineWidth = 2.8;
-            const cracks: Array<[number, number][]> = [
-                [[-360, -260], [-332, -215], [-344, -182], [-312, -148]],
-                [[350, -255], [322, -210], [338, -176], [304, -142]],
-                [[-210, 260], [-188, 218], [-202, 190]],
-                [[230, 255], [206, 216], [220, 184]],
-            ];
-            for (const pts of cracks) {
-                g.moveTo(pts[0][0], pts[0][1]);
-                for (let k = 1; k < pts.length; k++) g.lineTo(pts[k][0], pts[k][1]);
-                g.stroke();
-            }
-
-            // Crayon ember dots & flame flecks
-            const emberCount = 18 + ids.length * 4;
+            // Gentle crayon ember flecks near margins
+            const emberCount = 8 + ids.length * 2;
             for (let e = 0; e < emberCount; e++) {
-                const ex = ((e * 173) % 1140) - 570;
-                const ey = ((e * 97) % 600) - 300;
+                const ex = ((e * 197) % 1140) - 570;
+                const ey = e % 2 === 0 ? 220 + ((e * 43) % 110) : -330 + ((e * 37) % 95);
                 g.fillColor = e % 2 === 0
-                    ? new Color(245, 92, 34, 130)
-                    : new Color(255, 186, 44, 135);
-                g.circle(ex, ey, 3 + (e % 3) * 1.5);
+                    ? new Color(245, 98, 38, 105)
+                    : new Color(255, 186, 44, 110);
+                g.circle(ex, ey, 2.5 + (e % 2) * 1.2);
                 g.fill();
             }
         }
