@@ -48,7 +48,22 @@ export interface LevelBombData {
 }
 
 /** 关卡条目：通过 type 字段区分硬币/障碍物/陷阱/炸弹硬币 */
-export type LevelItemData = LevelCoinData | LevelBlockData | LevelMudData | LevelBombData | LevelDecoyData;
+export type LevelItemData = LevelCoinData | LevelBlockData | LevelMudData | LevelBombData | LevelDecoyData | LevelSlideData;
+
+/**
+ * Directional slide tile: moving coins whose centre is inside get a steady,
+ * deterministic push along `angle` (degrees, 0 = right, 90 = up).
+ */
+export interface LevelSlideData {
+    type: 'slide';
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+    angle?: number;
+    /** Push strength (default 28). */
+    accel?: number;
+}
 
 /** Fake coin: a hard shot passes through it (no hit); a gentle one hits it normally. */
 export interface LevelDecoyData {
@@ -67,6 +82,8 @@ export interface LevelData {
     table?: TableConfig;
     /** 是否启用弹跳变色推币障碍（默认关闭，仅特定趣味关卡开启） */
     dvd?: boolean;
+    /** Level Mode shot budget: max clean shots to clear the board (omit / 0 = unlimited). */
+    shots?: number;
     /** 所有条目（硬币/障碍物/陷阱），按 type 字段区分 */
     coins: LevelItemData[];
 }

@@ -14,7 +14,8 @@ import { AndroidBack } from '../UI/AndroidBack';
 import { HudSafeArea } from '../UI/HudSafeArea';
 import { Haptics } from '../UI/Haptics';
 import { StageExamplePlayer } from '../UI/StageExamplePlayer';
-import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
+import { JuiceKit } from '../UI/JuiceKit';
+import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
 const { ccclass, property } = _decorator;
 
 /**
@@ -61,6 +62,7 @@ export class LevelsScene extends Component {
     private _loadingStage = false;
     private _guideBtn: Node | null = null;
     private _guideModal: Node | null = null;
+    private _starBanner: Node | null = null;
 
     private _loadLevelAndGo(levelFile: string, index: number): void {
         if (this._loadingStage || UITweens.isNavigating) return;
@@ -112,6 +114,7 @@ export class LevelsScene extends Component {
     }
 
     start(): void {
+        JuiceKit.hideProfilerStats();
         const host = this._uiRoot();
         if (host) {
             const bg = host.getChildByName('Background');
@@ -119,6 +122,7 @@ export class LevelsScene extends Component {
         }
         SketchDraw.sketchifyNode(this.backButton?.node, SKETCH_RED, 211, { tilt: -3.0, keepSprite: true, scribbleDensity: 7 });
         this.loadLevels();
+        this._buildStarMilestoneBanner();
         this._buildGuideButton();
         SoundManager.instance?.stopBGM();
     }
@@ -138,8 +142,84 @@ export class LevelsScene extends Component {
         AndroidBack.clearHandler(this._onBack);
         if (this._guideBtn?.isValid) this._guideBtn.destroy();
         if (this._guideModal?.isValid) this._guideModal.destroy();
+        if (this._starBanner?.isValid) this._starBanner.destroy();
         this._guideBtn = null;
         this._guideModal = null;
+        this._starBanner = null;
+    }
+
+    /** 3-Star Milestone Reward Bar: gives players a clear progression hook across the 12-level grid. */
+    private _buildStarMilestoneBanner(): void {
+        const host = this._uiRoot();
+        if (!host?.isValid) return;
+        const stars = CampaignProgress.getTotalStars(12);
+        const maxStars = 36;
+        const milestones = [
+            { need: 6, reward: '6★: Silver Coin Rim' },
+            { need: 12, reward: '12★: Boost Starts 1/2 Charged!' },
+            { need: 24, reward: '24★: Master Chain Aura' },
+            { need: 36, reward: '36★: 3-Star Legend Crown!' },
+        ];
+        const next = milestones.find((m) => stars < m.need) ?? null;
+
+        const w = 390;
+        const h = 48;
+        const bar = new Node('StarMilestoneBanner');
+        bar.layer = host.layer;
+        host.addChild(bar);
+        bar.addComponent(UITransform).setContentSize(w, h);
+        const wgt = bar.addComponent(Widget);
+        wgt.isAlignTop = true;
+        wgt.isAbsoluteTop = true;
+        wgt.top = 18 + HudSafeArea.insets().top;
+        wgt.isAlignHorizontalCenter = true;
+        wgt.horizontalCenter = 0;
+        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        wgt.updateAlignment();
+        bar.angle = -0.8;
+
+        const g = bar.addComponent(Graphics);
+        SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_PAPER, 219, {
+            paperBase: true,
+            scribbleDensity: 14,
+            inkWidth: 2.4,
+            wobble: 1.8,
+        });
+        // Progress bar track along bottom inside the pill
+        const px = -w / 2 + 16;
+        const py = -h / 2 + 7;
+        const pw = w - 32;
+        const ph = 9;
+        const frac = Math.min(1, stars / maxStars);
+        g.fillColor = new Color(224, 214, 194, 235);
+        g.roundRect(px, py, pw, ph, 4);
+        g.fill();
+        if (frac > 0) {
+            g.fillColor = SKETCH_YELLOW;
+            g.roundRect(px, py, Math.max(8, pw * frac), ph, 4);
+            g.fill();
+        }
+        g.strokeColor = SKETCH_INK;
+        g.lineWidth = 1.6;
+        g.roundRect(px, py, pw, ph, 4);
+        g.stroke();
+
+        const txtNode = new Node('MilestoneText');
+        txtNode.layer = bar.layer;
+        bar.addChild(txtNode);
+        txtNode.setPosition(0, 7, 0);
+        txtNode.addComponent(UITransform).setContentSize(w - 24, 24);
+        const lbl = txtNode.addComponent(Label);
+        lbl.fontSize = 15;
+        lbl.lineHeight = 20;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        SketchDraw.styleLabel(lbl, true);
+        lbl.color = SKETCH_INK;
+        lbl.string = next
+            ? `★ ${stars}/${maxStars}  ·  Next ${next.reward}`
+            : `★ ${stars}/${maxStars}  ·  👑 ALL 3-STAR PERKS UNLOCKED!`;
+        this._starBanner = bar;
     }
 
     /** Resolve the rendered UI Canvas in LevelsScene (never a 0×0 non-Canvas root). */

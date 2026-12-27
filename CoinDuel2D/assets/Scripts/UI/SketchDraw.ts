@@ -1,13 +1,13 @@
-import { Color, Graphics, Label, Node, Sprite, UITransform, Widget } from 'cc';
+import { Color, Graphics, Label, Node, Sprite, TTFFont, UITransform, Widget, resources } from 'cc';
 
-/** Warm sketchbook paper & colored-pencil palette inspired by kid's crayon drawings. */
-export const SKETCH_PAPER = new Color(250, 246, 232, 248);
-export const SKETCH_INK = new Color(46, 40, 34, 238);
-export const SKETCH_RED = new Color(204, 88, 72, 220);
-export const SKETCH_BLUE = new Color(84, 138, 198, 220);
-export const SKETCH_GREEN = new Color(108, 174, 78, 225);
-export const SKETCH_YELLOW = new Color(238, 206, 92, 230);
-export const SKETCH_BROWN = new Color(148, 98, 66, 220);
+/** Disciplined warm sketchbook palette (Monument Valley / Two Dots harmony). */
+export const SKETCH_PAPER = new Color(250, 245, 230, 250);
+export const SKETCH_INK = new Color(45, 38, 34, 240);
+export const SKETCH_RED = new Color(201, 93, 78, 228);
+export const SKETCH_BLUE = new Color(84, 137, 184, 228);
+export const SKETCH_GREEN = new Color(111, 168, 96, 230);
+export const SKETCH_YELLOW = new Color(229, 184, 75, 235);
+export const SKETCH_BROWN = new Color(142, 98, 68, 225);
 
 /** Deterministic tiny PRNG so wobbly hand-drawn lines stay stable without flickering. */
 function rng(seed: number): () => number {
@@ -200,9 +200,63 @@ export class SketchDraw {
     }
 
     /** Style a Label with warm hand-drawn sketchbook marker/pencil ink. */
+    /** Kid handwriting font (Patrick Hand, OFL) shared by every sketchbook label. */
+    public static readonly KID_FONT_PATH = 'fonts/PatrickHand-Regular';
+    private static _kidFont: TTFFont | null = null;
+    private static _kidFontState: 'idle' | 'loading' | 'ready' | 'missing' = 'idle';
+    private static _pendingLabels: Label[] = [];
+
+    /** Start loading the kid handwriting font early (safe to call many times). */
+    public static preloadKidFont(): void {
+        if (SketchDraw._kidFontState !== 'idle') return;
+        SketchDraw._kidFontState = 'loading';
+        resources.load(SketchDraw.KID_FONT_PATH, TTFFont, (err, font) => {
+            if (err || !font) {
+                SketchDraw._kidFontState = 'missing';
+                SketchDraw._pendingLabels.length = 0;
+                return;
+            }
+            SketchDraw._kidFont = font;
+            SketchDraw._kidFontState = 'ready';
+            const pending = SketchDraw._pendingLabels.splice(0);
+            for (const lbl of pending) {
+                if (lbl?.isValid) SketchDraw._applyKidFont(lbl);
+            }
+        });
+    }
+
+    private static _applyKidFont(lbl: Label): void {
+        if (!SketchDraw._kidFont) return;
+        lbl.useSystemFont = false;
+        lbl.font = SketchDraw._kidFont;
+    }
+
+    /**
+     * Deterministic tiny hand-written tilt per label (±0.6°..±1.8°) so text never looks machine-perfect.
+     * Only applied to labels whose node has no rotation of its own yet.
+     */
+    private static _handTilt(lbl: Label): void {
+        const n = lbl.node;
+        if (!n?.isValid || n.angle !== 0) return;
+        const key = `${n.name}:${n.parent?.name ?? ''}:${n.getSiblingIndex()}`;
+        let h = 0;
+        for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
+        const mag = 0.6 + (Math.abs(h) % 13) / 10; // 0.6..1.8
+        n.angle = (h & 1 ? 1 : -1) * mag;
+    }
+
     public static styleLabel(lbl: Label, darkInk: boolean = true): void {
+        // Kid handwriting: Patrick Hand TTF once loaded (platform text fallback still covers CJK & emoji),
+        // playful system families until then.
         lbl.useSystemFont = true;
-        lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Marker Felt, Arial';
+        lbl.fontFamily = 'Patrick Hand, Comic Sans MS, Chalkboard SE, Marker Felt, Arial';
+        if (SketchDraw._kidFontState === 'ready') {
+            SketchDraw._applyKidFont(lbl);
+        } else if (SketchDraw._kidFontState !== 'missing') {
+            SketchDraw._pendingLabels.push(lbl);
+            SketchDraw.preloadKidFont();
+        }
+        SketchDraw._handTilt(lbl);
         lbl.isBold = true;
         if (darkInk) {
             lbl.color = SKETCH_INK;
@@ -354,6 +408,31 @@ export class SketchDraw {
             for (const lbl of labels) {
                 SketchDraw.styleLabel(lbl, true);
             }
+        }
+    }
+
+    /**
+     * Turn a glossy Win / Fail result `Board` (scene prefab) into a kid sketchbook page:
+     * paper card + crayon ribbon header + crayon buttons + ink labels; glossy divider lines hidden.
+     * Idempotent, so it is safe to call on every show().
+     */
+    public static sketchifyResultBoard(board: Node | null | undefined, ribbon: Color, seed: number): void {
+        if (!board?.isValid) return;
+        SketchDraw.sketchifyNode(board, SKETCH_PAPER, seed, { tilt: -0.8, paperBase: true, scribbleDensity: 14 });
+        SketchDraw.sketchifyNode(board.getChildByName('head'), ribbon, seed + 1, { tilt: 1.6, scribbleDensity: 9 });
+        for (const child of board.children) {
+            if (/^line/i.test(child.name)) child.active = false;
+        }
+        const btnColor = (name: string): Color => {
+            if (/next|retry/i.test(name)) return SKETCH_GREEN;
+            if (/rank/i.test(name)) return SKETCH_YELLOW;
+            return SKETCH_BLUE;
+        };
+        let k = 2;
+        for (const child of board.children) {
+            if (!/^btn/i.test(child.name)) continue;
+            SketchDraw.sketchifyNode(child, btnColor(child.name), seed + k, { tilt: k % 2 ? -1.8 : 1.8, scribbleDensity: 8 });
+            k++;
         }
     }
 }

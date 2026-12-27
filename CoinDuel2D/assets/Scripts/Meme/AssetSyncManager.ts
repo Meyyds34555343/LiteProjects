@@ -36,6 +36,7 @@ export interface LevelSpawnHost {
     spawnCoinAt(prefab: Prefab, x: number, y: number, radius?: number, behaviorId?: string): Node;
     spawnBlockerAt(x: number, y: number, radius?: number): void;
     spawnMudAt(x: number, y: number, radius?: number): void;
+    spawnSlideAt?(x: number, y: number, width?: number, height?: number, angle?: number, accel?: number): void;
     attachCoinBehavior(coin: Node, behaviorId: string): void;
 }
 
@@ -212,6 +213,7 @@ export class AssetSyncManager extends Component {
             if (!isCoinConfig(item)) {
                 if (item.type === 'block') gl.spawnBlockerAt(item.x, item.y, item.radius);
                 else if (item.type === 'mud') gl.spawnMudAt(item.x, item.y, item.radius);
+                else if (item.type === 'slide') gl.spawnSlideAt?.(item.x, item.y, item.width, item.height, item.angle, item.accel);
                 else if (item.type === 'bomb') {
                     // bomber prefab 由 GameScene 注入；此處只處理一般硬幣管線
                 }

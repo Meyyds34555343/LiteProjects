@@ -43,16 +43,16 @@ export class UITips extends Component {
         const isNarrowPortrait = visW < visH && visW < 900;
 
         // Leave clear horizontal margin for top-left Level/Score HUD and top-right Back/Music/Vibrate buttons.
-        const sideReserve = isNarrowPortrait ? 220 : 480;
-        const bannerW = Math.min(560, Math.max(240, Math.round(visW - sideReserve)));
-        const bannerH = isNarrowPortrait ? 88 : 70;
-        const padX = 28;
-        const padY = 10;
-        const textW = Math.max(240, bannerW - padX * 2);
-        const textH = Math.max(36, bannerH - padY * 2);
+        const sideReserve = isNarrowPortrait ? 200 : 520;
+        const bannerW = Math.min(440, Math.max(220, Math.round(visW - sideReserve)));
+        const bannerH = isNarrowPortrait ? 52 : 44;
+        const padX = 18;
+        const padY = 6;
+        const textW = Math.max(180, bannerW - padX * 2);
+        const textH = Math.max(28, bannerH - padY * 2);
 
-        const baseFontSize = isNarrowPortrait ? 22 : 24;
-        const baseLineHeight = Math.round(baseFontSize * 1.22);
+        const baseFontSize = isNarrowPortrait ? 17 : 18;
+        const baseLineHeight = Math.round(baseFontSize * 1.18);
 
         this.message.enableWrapText = true;
         this.message.overflow = Label.Overflow.SHRINK;

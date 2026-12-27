@@ -1,6 +1,11 @@
 import { CircleCollider2D, Color, Component, Graphics, Label, Node, UITransform, _decorator } from 'cc';
 import type { GameLogic } from '../GameLogic';
 import { CoinController } from '../CoinController';
+import { LevelPovCamera } from './LevelPovCamera';
+import { MechanicInteractHUD } from './MechanicInteractHUD';
+import { SKETCH_INK, SketchDraw } from './SketchDraw';
+import { I18n } from '../I18n';
+import { isCoinInLinkShape, LinkableCoin, MemeLinkProfile } from '../Meme/MemeLinkConfig';
 
 const { ccclass } = _decorator;
 
@@ -15,9 +20,16 @@ const { ccclass } = _decorator;
 export class HitboxIndicator extends Component {
     private static _instance: HitboxIndicator | null = null;
 
+    private _gl: GameLogic | null = null;
     private _aimGfx: Graphics | null = null;
+    private _zoomGfx: Graphics | null = null;
     private _foulGfx: Graphics | null = null;
     private _badgeRoot: Node | null = null;
+    private _touchTag: Node | null = null;
+    private _touchTagLbl: Label | null = null;
+    private _gapTag: Node | null = null;
+    private _gapTagLbl: Label | null = null;
+    private _scanPhase = 0;
 
     private _foulCoins: Node[] = [];
     private _foulRadii: number[] = [];
@@ -42,6 +54,12 @@ export class HitboxIndicator extends Component {
             node.addComponent(UITransform).setContentSize(gl.tableWidth, gl.tableHeight);
             node.addComponent(Graphics);
 
+            const zoomNode = new Node('ZoomHitboxGfx');
+            zoomNode.layer = 1;
+            node.addChild(zoomNode);
+            zoomNode.addComponent(UITransform).setContentSize(gl.tableWidth, gl.tableHeight);
+            zoomNode.addComponent(Graphics);
+
             const foulNode = new Node('FoulHitboxGfx');
             foulNode.layer = 1;
             node.addChild(foulNode);
@@ -51,6 +69,40 @@ export class HitboxIndicator extends Component {
             const badges = new Node('FoulHitboxBadges');
             badges.layer = 1;
             node.addChild(badges);
+
+            const touchTag = new Node('ZoomTouchTag');
+            touchTag.layer = 1;
+            node.addChild(touchTag);
+            touchTag.addComponent(UITransform).setContentSize(150, 26);
+            const tLbl = touchTag.addComponent(Label);
+            tLbl.useSystemFont = true;
+            tLbl.fontFamily = 'Arial';
+            tLbl.fontSize = 16;
+            tLbl.lineHeight = 20;
+            tLbl.isBold = true;
+            tLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            tLbl.verticalAlign = Label.VerticalAlign.CENTER;
+            tLbl.enableOutline = true;
+            tLbl.outlineColor = new Color(255, 250, 238, 245);
+            tLbl.outlineWidth = 3;
+            touchTag.active = false;
+
+            const gapTag = new Node('ZoomGapTag');
+            gapTag.layer = 1;
+            node.addChild(gapTag);
+            gapTag.addComponent(UITransform).setContentSize(96, 22);
+            const gLbl = gapTag.addComponent(Label);
+            gLbl.useSystemFont = true;
+            gLbl.fontFamily = 'Arial';
+            gLbl.fontSize = 13;
+            gLbl.lineHeight = 16;
+            gLbl.isBold = true;
+            gLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            gLbl.verticalAlign = Label.VerticalAlign.CENTER;
+            gLbl.enableOutline = true;
+            gLbl.outlineColor = new Color(255, 250, 238, 245);
+            gLbl.outlineWidth = 2.5;
+            gapTag.active = false;
         }
 
         // Render right ABOVE CoinGroup so hitbox rings & #1/#2 badges are never hidden under coins.
@@ -60,9 +112,15 @@ export class HitboxIndicator extends Component {
         }
 
         const comp = node.getComponent(HitboxIndicator) ?? node.addComponent(HitboxIndicator);
+        comp._gl = gl;
         comp._aimGfx = node.getComponent(Graphics);
+        comp._zoomGfx = node.getChildByName('ZoomHitboxGfx')?.getComponent(Graphics) ?? null;
         comp._foulGfx = node.getChildByName('FoulHitboxGfx')?.getComponent(Graphics) ?? null;
         comp._badgeRoot = node.getChildByName('FoulHitboxBadges');
+        comp._touchTag = node.getChildByName('ZoomTouchTag');
+        comp._touchTagLbl = comp._touchTag?.getComponent(Label) ?? null;
+        comp._gapTag = node.getChildByName('ZoomGapTag');
+        comp._gapTagLbl = comp._gapTag?.getComponent(Label) ?? null;
         HitboxIndicator._instance = comp;
         return comp;
     }
@@ -78,6 +136,7 @@ export class HitboxIndicator extends Component {
         gl: GameLogic,
         shooter: Node | null | undefined,
         pts: { x: number; y: number }[],
+        launchSpeed?: number,
     ): void {
         const g = this._aimGfx;
         if (!g?.isValid || !gl.coinGroup?.isValid) return;
@@ -157,11 +216,221 @@ export class HitboxIndicator extends Component {
                 g.stroke();
             }
         }
+
+        // Coin Strike landing scanner (Level + Ladder): where will the struck coin stop, and does it land in a CHAIN ZONE?
+        if (hitOrder[0] && multiHit.size === 0) {
+            this._drawChainLanding(g, gl, shooter, probePts, pts, hitOrder[0], launchSpeed);
+        } else if (this._chainTag?.isValid) {
+            this._chainTag.active = false;
+        }
+
+        // Hitbox Scanner / ZOOM mode precision detail: draw ghost impact hitbox, exact contact dot & TOUCH / NO TOUCH tag
+        const isScanner = MechanicInteractHUD.scannerEnabled || (!gl.ladder && LevelPovCamera.instance?.mode === 'focus');
+        if (isScanner && this._touchTag?.isValid && this._touchTagLbl?.isValid) {
+            const first = hitOrder[0];
+            if (first) {
+                const ghost = this._pointAlongPath(probePts, first.hitDist);
+                const isFoul = multiHit.size > 0;
+                const col = isFoul ? new Color(235, 62, 58, 245) : new Color(46, 178, 96, 245);
+                // Projected ghost shooter hitbox at the exact moment of touch
+                g.fillColor = isFoul ? new Color(235, 62, 58, 38) : new Color(46, 178, 96, 38);
+                g.circle(ghost.x, ghost.y, sr);
+                g.fill();
+                g.strokeColor = col;
+                g.lineWidth = 2.4;
+                g.circle(ghost.x, ghost.y, sr);
+                g.stroke();
+                // Exact edge-to-edge contact point dot
+                const dx = first.x - ghost.x;
+                const dy = first.y - ghost.y;
+                const d = Math.hypot(dx, dy) || 1;
+                const cx = ghost.x + (dx / d) * sr;
+                const cy = ghost.y + (dy / d) * sr;
+                g.fillColor = col;
+                g.circle(cx, cy, 5.5);
+                g.fill();
+                g.strokeColor = SKETCH_INK;
+                g.lineWidth = 1.8;
+                g.circle(cx, cy, 5.5);
+                g.stroke();
+
+                this._touchTag.active = true;
+                this._touchTag.setPosition(first.x, first.y + first.r + 22, 0);
+                this._touchTagLbl.color = col;
+                this._touchTagLbl.string = isFoul ? 'FOUL · 2 TOUCH' : 'TOUCH · 1 HIT';
+            } else {
+                const endPt = pts[pts.length - 1];
+                g.strokeColor = new Color(96, 108, 124, 180);
+                g.lineWidth = 1.8;
+                g.circle(endPt.x, endPt.y, sr);
+                g.stroke();
+                this._touchTag.active = true;
+                this._touchTag.setPosition(endPt.x, endPt.y + sr + 20, 0);
+                this._touchTagLbl.color = new Color(96, 108, 124, 245);
+                this._touchTagLbl.string = 'NO TOUCH';
+            }
+        } else if (this._touchTag?.isValid) {
+            this._touchTag.active = false;
+        }
     }
 
     /** Hide the aiming hitbox rings. */
     public clearAimHitboxes(): void {
         this._aimGfx?.clear();
+        if (this._touchTag?.isValid) this._touchTag.active = false;
+        if (this._chainTag?.isValid) this._chainTag.active = false;
+    }
+
+    private _chainTag: Node | null = null;
+    private _chainTagLbl: Label | null = null;
+
+    private _ensureChainTag(): void {
+        if (this._chainTag?.isValid) return;
+        const n = new Node('ChainLandTag');
+        n.layer = this.node.layer;
+        this.node.addChild(n);
+        n.addComponent(UITransform).setContentSize(260, 28);
+        const lbl = n.addComponent(Label);
+        lbl.fontSize = 17;
+        lbl.lineHeight = 22;
+        lbl.overflow = Label.Overflow.SHRINK;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        SketchDraw.styleLabel(lbl, true);
+        this._chainTag = n;
+        this._chainTagLbl = lbl;
+    }
+
+    /** Outline a coin's chain search shape centred on (cx, cy). Shapes are symmetric, so this is also the landing zone. */
+    private _traceShape(g: Graphics, p: MemeLinkProfile, cx: number, cy: number): void {
+        if (p.shape === 'rect') {
+            g.rect(cx - p.halfW, cy - p.halfH, p.halfW * 2, p.halfH * 2);
+        } else if (p.shape === 'cross') {
+            g.rect(cx - p.halfW, cy - p.halfH, p.halfW * 2, p.halfH * 2);
+            g.rect(cx - p.halfH, cy - p.halfW, p.halfH * 2, p.halfW * 2);
+        } else if (p.shape === 'diamond') {
+            g.moveTo(cx, cy + p.radius);
+            g.lineTo(cx + p.radius, cy);
+            g.lineTo(cx, cy - p.radius);
+            g.lineTo(cx - p.radius, cy);
+            g.close();
+        } else {
+            g.circle(cx, cy, p.radius);
+        }
+    }
+
+    /**
+     * Predict where the struck coin B will stop (equal-mass head-on transfer along the line of centres,
+     * board damping), then show every same-type twin's CHAIN ZONE (green) and whether B lands inside one.
+     * Teaches the core idea: hit a coin INTO the right place to trigger a Coin Strike.
+     */
+    private _drawChainLanding(
+        g: Graphics,
+        gl: GameLogic,
+        shooter: Node | null | undefined,
+        probePts: { x: number; y: number }[],
+        pts: { x: number; y: number }[],
+        first: { node: Node; x: number; y: number; r: number; hitDist: number },
+        launchSpeed?: number,
+    ): void {
+        type LinkMeta = { memeId: string | null; colorIdx: number; profile: MemeLinkProfile };
+        const meta = (first.node as Node & { __memeLink?: LinkMeta }).__memeLink;
+        if (!meta?.profile) {
+            if (this._chainTag?.isValid) this._chainTag.active = false;
+            return;
+        }
+        const keyOf = (m: LinkMeta) => (m.memeId ? `m:${m.memeId}` : `c:${m.colorIdx}`);
+        const key = keyOf(meta);
+        const twins: { x: number; y: number }[] = [];
+        for (const child of gl.coinGroup.children) {
+            if (!child?.isValid || !child.active || child === shooter || child === first.node) continue;
+            if (!child.getComponent(CoinController)) continue;
+            const m = (child as Node & { __memeLink?: LinkMeta }).__memeLink;
+            if (m && keyOf(m) === key) twins.push({ x: child.position.x, y: child.position.y });
+        }
+        if (twins.length === 0) {
+            if (this._chainTag?.isValid) this._chainTag.active = false;
+            return;
+        }
+
+        // Impact geometry
+        const contact = this._pointAlongPath(probePts, first.hitDist);
+        let nx = first.x - contact.x;
+        let ny = first.y - contact.y;
+        const nLen = Math.hypot(nx, ny) || 1;
+        nx /= nLen;
+        ny /= nLen;
+        const a = pts[Math.max(0, pts.length - 2)];
+        const b = pts[pts.length - 1];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        const dLen = Math.hypot(dx, dy) || 1;
+        dx /= dLen;
+        dy /= dLen;
+        const cos = Math.max(0, dx * nx + dy * ny);
+        const ppm = 32;
+        const damping = Math.max(0.1, gl.coinDamping);
+        const v0 = Math.max(0, launchSpeed ?? 0);
+        const vImpact = Math.max(0, v0 - (first.hitDist * damping) / ppm);
+        const vB = vImpact * cos;
+        const travel = Math.max(0, ((vB - gl.speedThreshold) * ppm) / damping);
+        const limX = (gl.tableWidth || 800) / 2 - (gl.wallThickness || 64) - first.r;
+        const limY = (gl.tableHeight || 600) / 2 - (gl.wallThickness || 64) - first.r;
+        const landX = Math.max(-limX, Math.min(limX, first.x + nx * travel));
+        const landY = Math.max(-limY, Math.min(limY, first.y + ny * travel));
+
+        // Which twins would be inside B's search shape at the landing spot?
+        const landing: LinkableCoin = { id: -1, x: landX, y: landY, matchKey: key, profile: meta.profile };
+        let hits = 0;
+        twins.forEach((t, i) => {
+            if (isCoinInLinkShape(landing, { id: i, x: t.x, y: t.y, matchKey: key, profile: meta.profile })) hits++;
+        });
+        const good = hits > 0;
+
+        // 1. Soft green CHAIN ZONES around every twin (where B must stop)
+        g.fillColor = new Color(110, 200, 120, good ? 46 : 30);
+        for (const t of twins) {
+            this._traceShape(g, meta.profile, t.x, t.y);
+            g.fill();
+        }
+        g.strokeColor = new Color(62, 150, 78, good ? 220 : 150);
+        g.lineWidth = 2.2;
+        for (const t of twins) {
+            this._traceShape(g, meta.profile, t.x, t.y);
+            g.stroke();
+        }
+
+        // 2. Predicted slide of the struck coin + ghost ring where it stops
+        if (travel > 4) {
+            const steps = Math.max(3, Math.floor(travel / 16));
+            g.fillColor = good ? new Color(62, 160, 78, 230) : new Color(120, 112, 104, 200);
+            for (let s = 1; s <= steps; s++) {
+                const f = s / steps;
+                g.circle(first.x + (landX - first.x) * f, first.y + (landY - first.y) * f, s === steps ? 3.6 : 2.4);
+            }
+            g.fill();
+        }
+        g.strokeColor = good ? new Color(40, 150, 64, 245) : new Color(120, 112, 104, 220);
+        g.lineWidth = good ? 3.2 : 2.2;
+        g.circle(landX, landY, first.r);
+        g.stroke();
+        if (good) {
+            g.strokeColor = new Color(255, 230, 110, 230);
+            g.lineWidth = 1.6;
+            g.circle(landX, landY, first.r + 6);
+            g.stroke();
+        }
+
+        // 3. Tag
+        this._ensureChainTag();
+        if (this._chainTag?.isValid && this._chainTagLbl?.isValid) {
+            this._chainTag.active = true;
+            this._chainTag.setPosition(landX, landY - first.r - 20, 0);
+            this._chainTagLbl.color = good ? new Color(36, 120, 52, 255) : new Color(110, 98, 88, 255);
+            this._chainTagLbl.string = good
+                ? I18n.t('chain_land_yes', { n: hits + 1 })
+                : I18n.t('chain_land_no');
+        }
     }
 
     /** Flash bold red hitbox rings + connector line + `#1` / `#2 FOUL` tags on all coins involved in a 2+ hit. */
@@ -182,6 +451,9 @@ export class HitboxIndicator extends Component {
     /** Clear both aiming and foul hitbox visuals. */
     public clearAll(): void {
         this._aimGfx?.clear();
+        this._zoomGfx?.clear();
+        if (this._touchTag?.isValid) this._touchTag.active = false;
+        if (this._chainTag?.isValid) this._chainTag.active = false;
         this._clearFoul();
     }
 
@@ -223,6 +495,7 @@ export class HitboxIndicator extends Component {
     }
 
     protected update(dt: number): void {
+        this._drawZoomHitboxes(dt);
         if (this._foulTimer <= 0) return;
         this._foulTimer -= Math.min(dt, 0.05);
         if (this._foulTimer <= 0) {
@@ -230,6 +503,168 @@ export class HitboxIndicator extends Component {
             return;
         }
         this._drawFoulOverlay();
+    }
+
+    /**
+     * School-Ruler Blueprint Hitbox Scanner: active whenever `SCAN` is ON or `CAM: ZOOM` (`focus`)
+     * is selected in Level Mode. Sweeps a soft blueprint ruler line across the sketchbook and
+     * reveals exact physics colliders on all coins, blockers, mud traps & slide tiles, plus
+     * live coin-to-coin `TOUCH!` dots and pixel clearance readouts.
+     */
+    private _drawZoomHitboxes(dt = 0.016): void {
+        const g = this._zoomGfx;
+        const gl = this._gl;
+        if (!g?.isValid) return;
+        const active = !!gl?.isValid
+            && (MechanicInteractHUD.scannerEnabled || (!gl.ladder && LevelPovCamera.instance?.mode === 'focus'))
+            && !!gl.coinGroup?.isValid;
+        if (!active) {
+            g.clear();
+            if (this._gapTag?.isValid) this._gapTag.active = false;
+            return;
+        }
+        g.clear();
+        this._scanPhase = (this._scanPhase + Math.min(dt, 0.05) * 0.42) % 1;
+
+        // 0. Gentle blueprint ruler sweep line across the sketchbook
+        const innerW = Math.max(80, (gl!.tableWidth || 800) - (gl!.wallThickness || 64) * 2);
+        const innerH = Math.max(80, (gl!.tableHeight || 600) - (gl!.wallThickness || 64) * 2);
+        const sweepX = -innerW / 2 + innerW * this._scanPhase;
+        g.strokeColor = new Color(68, 138, 198, 72);
+        g.lineWidth = 2.0;
+        g.moveTo(sweepX, -innerH / 2 + 4);
+        g.lineTo(sweepX, innerH / 2 - 4);
+        g.stroke();
+
+        // 1. Exact physics hitboxes for Blockers, Mud Traps, and Slide Tiles
+        const hazards = gl!.getScanHazards?.();
+        if (hazards) {
+            for (const hc of hazards.circles) {
+                g.strokeColor = hc.kind === 'block'
+                    ? new Color(214, 92, 86, 215)
+                    : new Color(142, 98, 56, 200);
+                g.lineWidth = 2.0;
+                g.circle(hc.x, hc.y, hc.r);
+                g.stroke();
+            }
+            for (const hs of hazards.slides) {
+                const rad = (hs.angle * Math.PI) / 180;
+                const c = Math.cos(rad);
+                const s = Math.sin(rad);
+                const pts = [
+                    { x: -hs.hw, y: -hs.hh },
+                    { x: hs.hw, y: -hs.hh },
+                    { x: hs.hw, y: hs.hh },
+                    { x: -hs.hw, y: hs.hh },
+                ];
+                g.strokeColor = new Color(58, 134, 198, 220);
+                g.lineWidth = 2.0;
+                for (let k = 0; k < 4; k++) {
+                    const rx = hs.x + pts[k].x * c - pts[k].y * s;
+                    const ry = hs.y + pts[k].x * s + pts[k].y * c;
+                    if (k === 0) g.moveTo(rx, ry);
+                    else g.lineTo(rx, ry);
+                }
+                g.close();
+                g.stroke();
+            }
+        }
+
+        const coins: { x: number; y: number; r: number }[] = [];
+        for (const child of gl!.coinGroup.children) {
+            if (!child?.isValid || !child.active) continue;
+            const ctrl = child.getComponent(CoinController);
+            if (!ctrl || ctrl.isKnockingOut) continue;
+            const col = child.getComponent(CircleCollider2D);
+            const ut = child.getComponent(UITransform);
+            const r = col && col.radius > 0
+                ? col.radius * Math.abs(child.scale.x || 1)
+                : (ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : gl!.coinRadius);
+            coins.push({ x: child.position.x, y: child.position.y, r });
+        }
+
+        // 2. Exact physics boundary + 4-way precision protractor ticks on every coin
+        g.strokeColor = new Color(36, 30, 26, 210);
+        g.lineWidth = 1.9;
+        for (const c of coins) {
+            g.circle(c.x, c.y, c.r);
+            const tick = 5;
+            g.moveTo(c.x - c.r - tick, c.y); g.lineTo(c.x - c.r + tick, c.y);
+            g.moveTo(c.x + c.r - tick, c.y); g.lineTo(c.x + c.r + tick, c.y);
+            g.moveTo(c.x, c.y - c.r - tick); g.lineTo(c.x, c.y - c.r + tick);
+            g.moveTo(c.x, c.y + c.r - tick); g.lineTo(c.x, c.y + c.r + tick);
+        }
+        g.stroke();
+
+        // 3. Live edge-to-edge touch vs pixel clearance readout between closest pair
+        let closestPair: { mx: number; my: number; gap: number } | null = null;
+        for (let i = 0; i < coins.length; i++) {
+            for (let j = i + 1; j < coins.length; j++) {
+                const a = coins[i];
+                const b = coins[j];
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist < 0.001) continue;
+                const gap = dist - (a.r + b.r);
+                const ux = dx / dist;
+                const uy = dy / dist;
+
+                if (gap <= 3.0) {
+                    const cx = a.x + ux * a.r;
+                    const cy = a.y + uy * a.r;
+                    g.fillColor = new Color(235, 78, 72, 245);
+                    g.circle(cx, cy, 5.2);
+                    g.fill();
+                    g.strokeColor = new Color(255, 250, 238, 250);
+                    g.lineWidth = 1.8;
+                    g.circle(cx, cy, 5.2);
+                    g.stroke();
+                    if (!closestPair || gap < closestPair.gap) closestPair = { mx: cx, my: cy, gap };
+                } else if (gap <= 34) {
+                    const ax = a.x + ux * a.r;
+                    const ay = a.y + uy * a.r;
+                    const bx = b.x - ux * b.r;
+                    const by = b.y - uy * b.r;
+                    g.strokeColor = new Color(62, 136, 204, 225);
+                    g.lineWidth = 2.0;
+                    g.moveTo(ax, ay);
+                    g.lineTo(bx, by);
+                    g.stroke();
+                    if (!closestPair || gap < closestPair.gap) {
+                        closestPair = { mx: (ax + bx) / 2, my: (ay + by) / 2, gap };
+                    }
+                }
+            }
+        }
+        if (this._gapTag?.isValid && this._gapTagLbl?.isValid) {
+            if (closestPair) {
+                this._gapTag.active = true;
+                this._gapTag.setPosition(closestPair.mx, closestPair.my + 16, 0);
+                const touching = closestPair.gap <= 3.0;
+                this._gapTagLbl.color = touching ? new Color(220, 56, 50, 255) : new Color(46, 114, 182, 255);
+                this._gapTagLbl.string = touching ? 'TOUCH!' : `${Math.round(closestPair.gap)}px CLEAR`;
+            } else {
+                this._gapTag.active = false;
+            }
+        }
+    }
+
+    /** Point at arc-length `targetDist` along polyline `pts`. */
+    private _pointAlongPath(pts: { x: number; y: number }[], targetDist: number): { x: number; y: number } {
+        let acc = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+            const a = pts[i];
+            const b = pts[i + 1];
+            const seg = Math.hypot(b.x - a.x, b.y - a.y);
+            if (seg < 0.001) continue;
+            if (acc + seg >= targetDist) {
+                const t = Math.max(0, Math.min(1, (targetDist - acc) / seg));
+                return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+            }
+            acc += seg;
+        }
+        return pts[pts.length - 1] ?? { x: 0, y: 0 };
     }
 
     private _drawFoulOverlay(): void {

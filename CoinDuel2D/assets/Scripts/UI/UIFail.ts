@@ -1,6 +1,7 @@
 import { _decorator, Button, Color, Component, Label, Node, Tween, UITransform } from 'cc';
 import { I18n } from '../I18n';
 import { UITweens } from './UITweens';
+import { SketchDraw, SKETCH_RED } from './SketchDraw';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIFail')
@@ -67,6 +68,8 @@ export class UIFail extends Component {
         if (this.btnRetry) this.btnRetry.active = true;
         this.node.active = true;
         UITweens.showDim(this.node);
+        // Kid sketchbook page: paper card, red crayon ribbon, crayon buttons, ink labels.
+        SketchDraw.sketchifyResultBoard(this.node.getChildByName('Board'), SKETCH_RED, 420);
         UITweens.panelIn(this.node.getChildByName('Board') ?? this.node);
         // 首次弹出时 node.active=true 才触发 onLoad，必须在激活后再覆盖默认按钮文案
         if (retryText) this.setRetryText(retryText);

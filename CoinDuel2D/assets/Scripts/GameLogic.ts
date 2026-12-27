@@ -13,6 +13,10 @@ import { BehaviorBase } from './Behaviors/BehaviorBase';
 import './Behaviors/FreezeBehavior';
 import './Behaviors/FlashStepBehavior';
 import './Behaviors/KnockbackBehavior';
+import './Behaviors/MagnetBehavior';
+import { HeavyBehavior } from './Behaviors/HeavyBehavior';
+import { PulseBehavior } from './Behaviors/PulseBehavior';
+import { RicochetBehavior } from './Behaviors/RicochetBehavior';
 import { AssetSyncManager } from './Meme/AssetSyncManager';
 import { RunProgressionManager } from './RunProgressionManager';
 import { FailureAnalysisManager } from './FailureAnalysisManager';
@@ -25,7 +29,9 @@ import { JuiceKit } from './UI/JuiceKit';
 import { Haptics } from './UI/Haptics';
 import { DvdBackdrop } from './UI/DvdBackdrop';
 import { HitboxIndicator } from './UI/HitboxIndicator';
+import { MechanicInteractHUD } from './UI/MechanicInteractHUD';
 import { MemeChainLink } from './Meme/MemeChainLink';
+import { KidArt } from './UI/KidArt';
 const { ccclass, property } = _decorator;
 
 enum GamePhase {
@@ -191,6 +197,14 @@ export class GameLogic extends Component {
 
     /** 场上所有泥潭区域节点（硬币中心进入后提高摩擦阻尼） */
     private _muds: Node[] = [];
+    /** Directional slide tiles: deterministic constant push along `dir` while a moving coin's centre is inside. */
+    private _slides: { node: Node; hw: number; hh: number; dirX: number; dirY: number; accel: number }[] = [];
+    /** Level Mode shot budget (successful shots allowed); 0 = unlimited. */
+    public shotBudget = 0;
+    private _shotsUsed = 0;
+    public get shotsUsed(): number {
+        return this._shotsUsed;
+    }
 
     /** 场上所有炸弹硬币节点（被撞击静止后触发爆炸） */
     private _bombCoins: Node[] = [];
@@ -513,7 +527,8 @@ export class GameLogic extends Component {
         } | null = null;
         let remaining = aimLength;
 
-        const restitution = Math.max(0, Math.min(1, options?.wallRestitution ?? GameLogic.WALL_BOUNCE_RESTITUTION));
+        // Up to 1.4 so Ricochet coins (wall restitution > 1) preview their exact first-bounce line.
+        const restitution = Math.max(0, Math.min(1.4, options?.wallRestitution ?? GameLogic.WALL_BOUNCE_RESTITUTION));
         const hasLaunchSpeed = options?.launchSpeed !== undefined && Number.isFinite(options.launchSpeed);
         const stopSpeed = Math.max(0, options?.speedThreshold ?? 0);
         const damping = options?.coinDamping ?? 0;
@@ -943,6 +958,13 @@ export class GameLogic extends Component {
 
         let aimLength = legacyAimLength;
         let obstacles: { x: number; y: number; radius: number }[] = [];
+        // Ricochet shooters preview their boosted first bounce exactly.
+        const shooterRicochet = shooterCoin?.isValid ? shooterCoin.getComponent(RicochetBehavior) : null;
+        const aimRestitution = shooterRicochet
+            ? shooterRicochet.previewRestitution(GameLogic.WALL_BOUNCE_RESTITUTION)
+            : GameLogic.WALL_BOUNCE_RESTITUTION;
+        // Level Mode = planning puzzle: show the full first-bounce leg (Ladder keeps the short stub).
+        const postBounceLen = this.ladder ? GameLogic.POST_WALL_AIM_LENGTH : 260;
         let pathOptions: {
             wallRestitution?: number;
             launchSpeed?: number;
@@ -954,9 +976,9 @@ export class GameLogic extends Component {
             allowPostBounceContact?: boolean;
             unreliableZones?: ReadonlyArray<{ x: number; y: number; radius: number }>;
         } = {
-            wallRestitution: GameLogic.WALL_BOUNCE_RESTITUTION,
+            wallRestitution: aimRestitution,
             maxBounces: 1,
-            postBounceMaxLength: 75,
+            postBounceMaxLength: this.ladder ? 75 : postBounceLen,
         };
 
         if (this.enableObstacleAimLine) {
@@ -969,14 +991,15 @@ export class GameLogic extends Component {
             const inputs = this._collectAimInputs(fromX, fromY, shooterRadius, shooterCoin);
             obstacles = inputs.obstacles;
             pathOptions = {
-                wallRestitution: GameLogic.WALL_BOUNCE_RESTITUTION,
+                wallRestitution: aimRestitution,
                 launchSpeed,
                 coinDamping: this.coinDamping,
                 speedThreshold: this.speedThreshold,
                 pixelsPerMeter: GameLogic.PIXELS_PER_METER,
                 maxBounces: 1,
-                postBounceMaxLength: GameLogic.POST_WALL_AIM_LENGTH,
-                allowPostBounceContact: false,
+                postBounceMaxLength: postBounceLen,
+                // Level Mode: the bank leg can also show its contact ghost (1-rail bank planning).
+                allowPostBounceContact: !this.ladder,
                 unreliableZones: inputs.unreliableZones,
             };
         }
@@ -999,7 +1022,7 @@ export class GameLogic extends Component {
         this._stampAimDots(pts, aimLength, len, contactHit, shooterRadius);
         this._hideAimDots();
         this._updateAimTelemetry(fromX, fromY, dirX, dirY, len, pts);
-        HitboxIndicator.instance?.showAimHitboxes(this, shooterCoin, pts);
+        HitboxIndicator.instance?.showAimHitboxes(this, shooterCoin, pts, pathOptions.launchSpeed);
         const endPt = pts[pts.length - 1];
         if (endPt) {
             MemeChainLink.instance?.setAimPreview(shooterCoin, endPt.x, endPt.y, Math.atan2(dirY, dirX));
@@ -1095,12 +1118,42 @@ export class GameLogic extends Component {
                 const nx = -(pEnd.y - pPrev.y) / segLen;
                 const ny = (pEnd.x - pPrev.x) / segLen;
                 marker.node.active = true;
-                marker.node.setPosition(pEnd.x, pEnd.y, 0);
+                marker.node.setPosition(0, 0, 0);
                 marker.clear();
+                // 1-rail bank bounce ring + clear post-bank trajectory ghost!
+                if (hitsRail && pts.length >= 3) {
+                    const pBank = pts[1];
+                    // Golden bank impact ring at the wall reflection point
+                    marker.fillColor = new Color(255, 224, 96, 70);
+                    marker.circle(pBank.x, pBank.y, 14);
+                    marker.fill();
+                    marker.strokeColor = new Color(255, 214, 72, 240);
+                    marker.lineWidth = 2.6;
+                    marker.circle(pBank.x, pBank.y, 14);
+                    marker.stroke();
+                    // Clear dotted post-bank ghost trajectory segment
+                    const bx = pEnd.x - pBank.x;
+                    const by = pEnd.y - pBank.y;
+                    const bLen = Math.hypot(bx, by);
+                    if (bLen > 8) {
+                        const steps = Math.max(3, Math.floor(bLen / 14));
+                        marker.fillColor = new Color(255, 228, 118, 225);
+                        for (let s = 1; s <= steps; s++) {
+                            const f = s / steps;
+                            marker.circle(pBank.x + bx * f, pBank.y + by * f, s === steps ? 4.5 : 2.8);
+                        }
+                        marker.fill();
+                    }
+                    // Subtle ghost coin outline at the post-bank stop point
+                    marker.strokeColor = new Color(255, 224, 110, 175);
+                    marker.lineWidth = 2.0;
+                    marker.circle(pEnd.x, pEnd.y, this.coinRadius * 0.92);
+                    marker.stroke();
+                }
                 marker.strokeColor = hitsRail ? new Color(255, 224, 110, 220) : new Color(235, 245, 255, 185);
                 marker.lineWidth = 2.2;
-                marker.moveTo(-nx * 9, -ny * 9);
-                marker.lineTo(nx * 9, ny * 9);
+                marker.moveTo(pEnd.x - nx * 9, pEnd.y - ny * 9);
+                marker.lineTo(pEnd.x + nx * 9, pEnd.y + ny * 9);
                 marker.stroke();
             } else {
                 marker.node.active = false;
@@ -1410,6 +1463,8 @@ export class GameLogic extends Component {
         this.score = 0;
         this._combo = 0;
         this._shotsFired = 0;
+        this._shotsUsed = 0;
+        MechanicInteractHUD.instance?.setShotBudget(this._shotsUsed, this.ladder ? 0 : this.shotBudget);
         this._cleanHits = 0;
         this._bankShotsLanded = 0;
         this._rewindsUsed = 0;
@@ -1461,6 +1516,11 @@ export class GameLogic extends Component {
         this._rhythmPitch = JuiceKit.comboPitch(this._combo + (banks > 0 ? 1 : 0));
         this.score += gained;
         this.onScoreUpdate?.(this.score, gained);
+        if (!this.ladder) {
+            MechanicInteractHUD.instance?.addBoostCharge(1);
+            this._shotsUsed++;
+            MechanicInteractHUD.instance?.setShotBudget(this._shotsUsed, this.shotBudget);
+        }
         if (banks >= 1 && this._lastHitCoin?.isValid && this.coinGroup?.isValid) {
             this._spawnBankCallout(
                 this._lastHitCoin.position.clone(),
@@ -1679,12 +1739,14 @@ export class GameLogic extends Component {
         if (markerB && !markerB.activated) markerB.activated = true;
 
         const behaviorConsumed = BehaviorResolver.resolveContact(nodeA, nodeB, this);
+        this._tryHeavyBlockerPush(nodeA, nodeB);
 
         // 连锁碰撞（B 撞到 C，发射币 A 未直接接触 C）：也计入本发触碰硬币数，避免「打飞 B 撞到 C」漏判犯规
         if (nodeA !== this._activeShotCoin && nodeB !== this._activeShotCoin) {
             const aCoin = nodeA.getComponent(CoinController) || nodeA.getComponent(BombCoinMarker);
             const bCoin = nodeB.getComponent(CoinController) || nodeB.getComponent(BombCoinMarker);
-            if (aCoin && bCoin) {
+            // Pulse-coin nudges are gentle, planned moves: they never count as foul contacts.
+            if (aCoin && bCoin && !PulseBehavior.isNudged(nodeA) && !PulseBehavior.isNudged(nodeB)) {
                 const prevSize = this._touchedCoinsThisShot.size;
                 this._touchedCoinsThisShot.add(nodeA);
                 this._touchedCoinsThisShot.add(nodeB);
@@ -1882,7 +1944,176 @@ export class GameLogic extends Component {
         this.node.parent?.addChild(node);
     }
 
+    /**
+     * Heavy coin hits a solid blocker: the blocker slides a fixed distance along the impact
+     * normal (clamped inside the table) and the heavy coin keeps rolling forward instead of
+     * bouncing back. Fully deterministic: fixed push distance + fixed kept-speed ratio.
+     */
+    private _tryHeavyBlockerPush(nodeA: Node, nodeB: Node): void {
+        const heavyNode = nodeA.getComponent(HeavyBehavior) ? nodeA : (nodeB.getComponent(HeavyBehavior) ? nodeB : null);
+        if (!heavyNode) return;
+        const blocker = heavyNode === nodeA ? nodeB : nodeA;
+        const tagged = blocker as Node & { __isBlocker?: boolean; __blockerBase?: Node | null; __blockerR?: number };
+        if (!tagged.__isBlocker) return;
+        const heavy = heavyNode.getComponent(HeavyBehavior)!;
+        if (!heavy.consumePush()) return;
+
+        const hp = heavyNode.worldPosition;
+        const bp = blocker.worldPosition;
+        let nx = bp.x - hp.x;
+        let ny = bp.y - hp.y;
+        const nLen = Math.hypot(nx, ny);
+        if (nLen < 0.001) return;
+        nx /= nLen;
+        ny /= nLen;
+        const preVel = heavy.lastVel.clone();
+        const epoch = this._roundEpoch;
+
+        // Apply after the physics step: never move bodies inside a contact callback.
+        this.scheduleOnce(() => {
+            if (epoch !== this._roundEpoch || !blocker.isValid || !heavyNode.isValid) return;
+            const r = tagged.__blockerR ?? 36;
+            const limX = this.tableWidth / 2 - this.wallThickness - r;
+            const limY = this.tableHeight / 2 - this.wallThickness - r;
+            const tx = Math.max(-limX, Math.min(limX, blocker.position.x + nx * heavy.blockerPush));
+            const ty = Math.max(-limY, Math.min(limY, blocker.position.y + ny * heavy.blockerPush));
+            const dx = tx - blocker.position.x;
+            const dy = ty - blocker.position.y;
+            blocker.setPosition(tx, ty, 0);
+            const base = tagged.__blockerBase;
+            if (base?.isValid) base.setPosition(base.position.x + dx, base.position.y + dy, 0);
+            const rb = heavyNode.getComponent(RigidBody2D);
+            if (rb) {
+                const keep = Math.max(0, Math.min(1, heavy.keepSpeedOnPush));
+                rb.linearVelocity = new Vec2(preVel.x * keep, preVel.y * keep);
+            }
+            heavy.playPushVisual();
+            this.hitEffectManager?.shakeCamera(0.14, new Vec2(nx, ny), 9);
+            SoundManager.instance?.playCollisionWall();
+        }, 0);
+    }
+
+    /** Spawn a directional slide tile (level item `type: 'slide'`). `angle` in degrees, 0 = +x. */
+    public spawnSlideAt(x: number, y: number, width = 160, height = 90, angle = 0, accel = 28, style: 'road' | 'fire' = 'road'): void {
+        const isFire = style === 'fire';
+        const w = Math.max(40, width);
+        const h = Math.max(30, height);
+        const node = new Node(isFire ? 'DragonFireLane' : 'SlideTile');
+        node.layer = this.coinGroup?.layer ?? this.node.layer;
+        this.addChildToWorld(node);
+        // Render behind the coins.
+        if (this.coinGroup?.parent === node.parent) {
+            node.setSiblingIndex(Math.max(0, this.coinGroup.getSiblingIndex()));
+        }
+        node.setPosition(x, y, 0);
+        node.angle = angle;
+        node.addComponent(UITransform).setContentSize(w, h);
+        const g = node.addComponent(Graphics);
+        g.fillColor = isFire ? new Color(244, 150, 72, 110) : new Color(120, 178, 214, 95);
+        g.roundRect(-w / 2, -h / 2, w, h, 10);
+        g.fill();
+        g.strokeColor = new Color(36, 30, 26, 220);
+        g.lineWidth = 2.6;
+        g.roundRect(-w / 2, -h / 2, w, h, 10);
+        g.stroke();
+        // Chevrons pointing along local +x (the slide direction)
+        g.strokeColor = isFire ? new Color(214, 72, 40, 235) : new Color(44, 104, 160, 235);
+        g.lineWidth = 4;
+        const ch = Math.min(h * 0.32, 18);
+        const count = Math.max(1, Math.floor(w / 46));
+        for (let i = 0; i < count; i++) {
+            const cx = -w / 2 + (w / count) * (i + 0.5);
+            g.moveTo(cx - ch * 0.6, ch);
+            g.lineTo(cx + ch * 0.6, 0);
+            g.lineTo(cx - ch * 0.6, -ch);
+        }
+        g.stroke();
+        const rad = (angle * Math.PI) / 180;
+        // Hand-drawn kid crayon art: road strip with >>> arrows, or a dragon breathing a fire lane
+        KidArt.attach(node, isFire ? KidArt.FIRE : KidArt.SLIDE, w, h, () => {
+            if (g.isValid) g.clear();
+        });
+        this._props.push(node);
+        this._slides.push({
+            node,
+            hw: w / 2,
+            hh: h / 2,
+            dirX: Math.cos(rad),
+            dirY: Math.sin(rad),
+            accel: Math.max(0, Math.min(80, accel)),
+        });
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                isFire ? 'DRAGON FIRE · GUST LANE' : 'SLIDE TILE · CONVEYOR',
+                isFire
+                    ? 'The dragon\'s breath shoves rolling coins along the flame. Same shot = same result.'
+                    : 'Moving coins get a steady push along the arrows. Same shot = same result.',
+                2.8,
+            );
+        }, this);
+    }
+
+    /**
+     * Deterministic slide-tile push. Only coins that are still moving (> 1 unit) get the push,
+     * and only until they reach the tile's max along-arrow speed, so a coin can never get stuck
+     * oscillating against a wall: once it slows below the threshold the tile ignores it.
+     */
+    private _applySlideTiles(dt: number): void {
+        if (this._slides.length === 0 || !this.coinGroup?.isValid) return;
+        const safeDt = Math.min(dt, 0.05);
+        const MAX_ALONG = 18;
+        for (const coin of this.coinGroup.children) {
+            if (!coin.active || !coin.getComponent(CoinController)) continue;
+            const rb = coin.getComponent(RigidBody2D);
+            if (!rb || rb.type !== ERigidBody2DType.Dynamic) continue;
+            const v = rb.linearVelocity;
+            if (Math.hypot(v.x, v.y) < 1.0) continue;
+            const cp = coin.worldPosition;
+            for (const s of this._slides) {
+                if (!s.node.isValid) continue;
+                const sp = s.node.worldPosition;
+                const k = Math.abs(s.node.worldScale.x) || 1;
+                const dx = (cp.x - sp.x) / k;
+                const dy = (cp.y - sp.y) / k;
+                const lx = dx * s.dirX + dy * s.dirY;
+                const ly = -dx * s.dirY + dy * s.dirX;
+                if (Math.abs(lx) > s.hw || Math.abs(ly) > s.hh) continue;
+                const along = v.x * s.dirX + v.y * s.dirY;
+                if (along >= MAX_ALONG) break;
+                const add = Math.min(s.accel * safeDt, MAX_ALONG - along);
+                rb.linearVelocity = new Vec2(v.x + s.dirX * add, v.y + s.dirY * add);
+                break;
+            }
+        }
+    }
+
     // ── 道具：障碍物（Blocker）与陷阱（Mud） ──
+
+    /** Exact physics bounds of active blockers, mud puddles, and slide tiles for the Hitbox Scanner. */
+    public getScanHazards(): {
+        circles: { x: number; y: number; r: number; kind: 'block' | 'mud' }[];
+        slides: { x: number; y: number; hw: number; hh: number; angle: number }[];
+    } {
+        const circles: { x: number; y: number; r: number; kind: 'block' | 'mud' }[] = [];
+        for (const p of this._props) {
+            if (!p?.isValid || !p.active) continue;
+            const t = p as Node & { __isBlocker?: boolean; __blockerR?: number };
+            if (t.__isBlocker) {
+                circles.push({ x: p.position.x, y: p.position.y, r: t.__blockerR ?? 36, kind: 'block' });
+            }
+        }
+        for (const m of this._muds) {
+            if (!m?.isValid || !m.active) continue;
+            const ut = m.getComponent(UITransform);
+            const r = (ut && ut.width > 0 ? ut.width / 2 : 64) * Math.abs(m.scale.x || 1);
+            circles.push({ x: m.position.x, y: m.position.y, r, kind: 'mud' });
+        }
+        const slides = this._slides
+            .filter((s) => s.node?.isValid && s.node.active)
+            .map((s) => ({ x: s.node.position.x, y: s.node.position.y, hw: s.hw, hh: s.hh, angle: s.node.angle }));
+        return { circles, slides };
+    }
 
     /** 在指定位置放置障碍物（关卡配置用，无飞入动画），radius 缺省时使用 prefab 默认尺寸 */
     public spawnBlockerAt(x: number, y: number, radius?: number): void {
@@ -1901,8 +2132,10 @@ export class GameLogic extends Component {
             const ut = node.getComponent(UITransform);
             if (ut && ut.width > 0) r = Math.min(ut.width, ut.height) / 2;
         }
+        // Hide generic prefab sprite so the kid-drawn crayon eraser/block takes center stage!
+        for (const sp of node.getComponentsInChildren(Sprite)) sp.enabled = false;
 
-        // 2.5D stone pillar base + ground shadow placed right behind the blocker node.
+        // Kid-drawn chunky 2-tone school eraser / crayon octagon bumper (reads instantly as solid & bouncy).
         const parent = node.parent;
         if (parent) {
             const base = new Node('BlockerBase25D');
@@ -1912,26 +2145,79 @@ export class GameLogic extends Component {
             base.setPosition(x, y, 0);
             base.addComponent(UITransform).setContentSize(r * 2.8, r * 2.8);
             const g = base.addComponent(Graphics);
-            const depth = Math.max(8, Math.round(r * 0.28));
-            // Ground drop shadow
-            g.fillColor = new Color(3, 9, 7, 55);
-            g.ellipse(6, -depth - 6, r * 1.16, r * 1.0);
+            const depth = Math.max(7, Math.round(r * 0.24));
+            const drawOct = (ox: number, oy: number, rad: number) => {
+                for (let k = 0; k < 8; k++) {
+                    const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+                    const px = ox + Math.cos(a) * rad;
+                    const py = oy + Math.sin(a) * rad;
+                    if (k === 0) g.moveTo(px, py);
+                    else g.lineTo(px, py);
+                }
+                g.close();
+            };
+            // Soft pencil ground shadow
+            g.fillColor = new Color(36, 30, 26, 48);
+            drawOct(5, -depth - 4, r * 1.08);
             g.fill();
-            g.fillColor = new Color(2, 7, 5, 90);
-            g.ellipse(4, -depth - 4, r * 1.0, r * 0.88);
+            // Extruded blue eraser base
+            g.fillColor = new Color(118, 166, 206, 255);
+            drawOct(0, -depth, r * 1.02);
             g.fill();
-            // Extruded dark stone cylinder side
-            g.fillColor = new Color(58, 62, 72, 255);
-            g.circle(0, -depth, r * 0.98);
-            g.fill();
-            g.strokeColor = new Color(22, 25, 32, 235);
-            g.lineWidth = 2.5;
-            g.circle(0, -depth, r * 0.98);
+            g.strokeColor = new Color(36, 30, 26, 235);
+            g.lineWidth = 2.6;
+            drawOct(0, -depth, r * 1.02);
             g.stroke();
+            // Warm pink school-eraser top face
+            g.fillColor = new Color(242, 168, 162, 255);
+            drawOct(0, 0, r * 1.0);
+            g.fill();
+            // Blue half-band like a classic pink-and-blue classroom rubber eraser
+            g.fillColor = new Color(142, 186, 222, 235);
+            g.rect(-r * 0.88, -r * 0.88, r * 1.76, r * 0.56);
+            g.fill();
+            // Hand-drawn diagonal crayon shading strokes
+            g.strokeColor = new Color(255, 248, 236, 130);
+            g.lineWidth = 2.2;
+            for (let s = -r * 0.55; s <= r * 0.55; s += 11) {
+                g.moveTo(s - 10, r * 0.52);
+                g.lineTo(s + 10, -r * 0.12);
+            }
+            g.stroke();
+            // Double wobbly ink outline
+            g.strokeColor = new Color(36, 30, 26, 245);
+            g.lineWidth = 2.8;
+            drawOct(0, 0, r * 1.0);
+            g.stroke();
+            g.strokeColor = new Color(36, 30, 26, 130);
+            g.lineWidth = 1.4;
+            drawOct(1.2, -1.0, r * 0.96);
+            g.stroke();
+            // Hand-drawn kid crayon tree/bush art (falls back to the crayon eraser above if not imported yet)
+            KidArt.attach(base, KidArt.BLOCKER, r * 2.12, r * 2.12, () => {
+                if (!g.isValid) return;
+                g.clear();
+                g.fillColor = new Color(36, 30, 26, 46);
+                g.ellipse(5, -6, r * 1.06, r * 0.98);
+                g.fill();
+            });
             this._props.push(base);
+            (node as Node & { __blockerBase?: Node }).__blockerBase = base;
         }
 
+        // Tag as a solid blocker so Heavy coins can push it (deterministic fixed distance).
+        const tagged = node as Node & { __isBlocker?: boolean; __blockerR?: number };
+        tagged.__isBlocker = true;
+        tagged.__blockerR = r;
         this._props.push(node);
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'STONE WALL · OBSTACLE',
+                'Solid bumper! Bank off it — a HEAVY coin can shove it aside.',
+                2.8,
+            );
+        }, this);
     }
 
     /** 在指定位置放置陷阱（关卡配置用，无飞入动画），radius 缺省时使用 prefab 默认尺寸 */
@@ -1958,8 +2244,84 @@ export class GameLogic extends Component {
         mc.tableHeight = this.tableHeight;
         mc.wallThickness = this.wallThickness;
         mc.mudRadius = mudRadius;
+        // Hide generic mud prefab sprite so the kid-drawn scribbled mud puddle shows cleanly
+        for (const sp of node.getComponentsInChildren(Sprite)) sp.enabled = false;
         this._props.push(node);
         this._muds.push(node);
+        // Kid-drawn scribbled mud / spilled crayon puddle with swirl & splash drops
+        const mudParent = node.parent;
+        if (mudParent) {
+            const puddle = new Node('MudSilhouette25D');
+            puddle.layer = node.layer;
+            mudParent.addChild(puddle);
+            puddle.setSiblingIndex(Math.max(0, node.getSiblingIndex() - 1));
+            puddle.setPosition(x, y, 0);
+            puddle.addComponent(UITransform).setContentSize(mudRadius * 2.5, mudRadius * 2.5);
+            const g = puddle.addComponent(Graphics);
+            const lobes = 24;
+            g.fillColor = new Color(164, 124, 84, 185);
+            for (let k = 0; k <= lobes; k++) {
+                const a = (k / lobes) * Math.PI * 2;
+                const wobble = 1.0 + 0.12 * Math.sin(a * 5 + 0.6) + 0.06 * Math.cos(a * 3);
+                const px = Math.cos(a) * mudRadius * wobble;
+                const py = Math.sin(a) * mudRadius * wobble;
+                if (k === 0) g.moveTo(px, py);
+                else g.lineTo(px, py);
+            }
+            g.close();
+            g.fill();
+            // Hand-drawn crayon scribble hatching inside the puddle
+            g.strokeColor = new Color(122, 86, 52, 145);
+            g.lineWidth = 2.4;
+            for (let s = -mudRadius * 0.65; s <= mudRadius * 0.65; s += 11) {
+                const span = Math.sqrt(Math.max(0, mudRadius * mudRadius * 0.68 - s * s));
+                g.moveTo(s - span * 0.35, -span * 0.72);
+                g.lineTo(s + span * 0.35, span * 0.72);
+            }
+            g.stroke();
+            // Kid-drawn ink outline + tiny sticky spiral in center
+            g.strokeColor = new Color(56, 38, 24, 225);
+            g.lineWidth = 2.4;
+            for (let k = 0; k <= lobes; k++) {
+                const a = (k / lobes) * Math.PI * 2;
+                const wobble = 1.0 + 0.12 * Math.sin(a * 5 + 0.6) + 0.06 * Math.cos(a * 3);
+                const px = Math.cos(a) * mudRadius * wobble;
+                const py = Math.sin(a) * mudRadius * wobble;
+                if (k === 0) g.moveTo(px, py);
+                else g.lineTo(px, py);
+            }
+            g.close();
+            g.stroke();
+            // Tiny cartoon swirl in the center
+            g.strokeColor = new Color(74, 50, 32, 180);
+            g.lineWidth = 1.8;
+            for (let t = 0; t <= 16; t++) {
+                const a = t * 0.55;
+                const sr = 2 + t * 0.85;
+                if (t === 0) g.moveTo(Math.cos(a) * sr, Math.sin(a) * sr);
+                else g.lineTo(Math.cos(a) * sr, Math.sin(a) * sr);
+            }
+            g.stroke();
+            // Little splash droplets outside the rim
+            g.fillColor = new Color(152, 112, 74, 210);
+            g.circle(mudRadius * 1.12, mudRadius * 0.35, 5.0);
+            g.circle(-mudRadius * 1.05, -mudRadius * 0.42, 4.0);
+            g.circle(mudRadius * 0.48, -mudRadius * 1.08, 3.6);
+            g.fill();
+            // Hand-drawn kid crayon mud puddle art (procedural scribble stays as fallback)
+            KidArt.attach(puddle, KidArt.MUD, mudRadius * 2.34, mudRadius * 2.34, () => {
+                if (g.isValid) g.clear();
+            });
+            this._props.push(puddle);
+        }
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'MUD TRAP · HAZARD',
+                'High friction: park a coin here on purpose. HEAVY coins plough through.',
+                2.8,
+            );
+        }, this);
     }
 
     /** 在指定位置生成普通硬币（关卡配置用），radius 缺省时使用 coinRadius */
@@ -2035,6 +2397,85 @@ export class GameLogic extends Component {
         const cc = node.getComponent(CircleCollider2D);
         if (cc) { cc.radius = r; cc.apply(); }
         this.markBombCoin(node);
+        // Hand-drawn kid crayon bomb art: body is ~61% of the canvas and sits slightly low, so scale & lift it
+        if (sprChild?.isValid) {
+            KidArt.loadFrame(KidArt.BOMB, (sf) => {
+                if (!sf || !sprChild.isValid) return;
+                const sp = sprChild.getComponent(Sprite);
+                if (!sp) return;
+                sp.spriteFrame = sf;
+                sp.sizeMode = Sprite.SizeMode.CUSTOM;
+                sp.color = Color.WHITE;
+                sprChild.getComponent(UITransform)?.setContentSize(r * 3.25, r * 3.25);
+                sprChild.setPosition(0, r * 0.28, 0);
+            });
+        }
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'BOMB COIN · EXPLOSIVE',
+                'Detonates after stopping! Blasts nearby coins off the table.',
+                2.8,
+            );
+        }, this);
+    }
+
+    /** Roblox TDS-style tap-to-inspect for any meme coin in Level Mode. */
+    public inspectCoin(coin: Node | null | undefined): void {
+        if (!coin?.isValid || this.ladder) return;
+        if (coin.getComponent(BombCoinMarker)) {
+            MechanicInteractHUD.instance?.showInspector(
+                'BOMB COIN · EXPLOSIVE',
+                'Detonates after stopping! Blasts nearby coins off the table.',
+                2.8,
+            );
+            return;
+        }
+        if (coin.getComponent(FakeCoinDecoy)) {
+            MechanicInteractHUD.instance?.showInspector(
+                'DECOY COIN · ILLUSION',
+                'Hologram fake! Shatters on contact without triggering a chain.',
+                2.8,
+            );
+            return;
+        }
+        const link = (coin as Node & {
+            __memeLink?: { memeId: string | null; profile?: { shape: string; label?: string } };
+        }).__memeLink;
+        const shape = link?.profile?.shape ?? 'circle';
+        const shapeInfo: Record<string, { tag: string; tip: string }> = {
+            circle: { tag: 'CIRCLE ○', tip: 'Shatters all matching coins inside a radial blast ring!' },
+            rect: { tag: 'ROW RECT ▬', tip: 'Shatters all matching coins lined up across the row!' },
+            cross: { tag: 'CROSS +', tip: 'Shatters matching coins along both horizontal & vertical arms!' },
+            diamond: { tag: 'DIAMOND ◇', tip: 'Shatters matching coins in a wide 4-corner diamond zone!' },
+        };
+        const info = shapeInfo[shape] ?? shapeInfo.circle;
+        const name = (link?.memeId ? link.memeId.replace(/[_-]+/g, ' ').toUpperCase() : 'MEME COIN');
+        // Archetype roles first (names survive minified release builds: no constructor.name).
+        let trait = '';
+        let tip = info.tip;
+        if (coin.getComponent(HeavyBehavior)) {
+            trait = ' · HEAVY';
+            tip = 'Heavy: shoves coins & blockers, keeps rolling, ploughs through mud.';
+        } else if (coin.getComponent(PulseBehavior)) {
+            trait = ' · PULSE';
+            tip = 'Pulse: when it stops, gently pulls nearby coins closer (never a foul).';
+        } else if (coin.getComponent(RicochetBehavior)) {
+            trait = ' · RICOCHET';
+            tip = 'Ricochet: speeds UP off the first 2 walls — reach back-row targets.';
+        } else if (coin.getComponents(BehaviorBase).length > 0) {
+            trait = ' · SPECIAL';
+        }
+        const colorNames = ['RED', 'BLUE', 'GREEN', 'GOLD'];
+        const cIdx = (coin as Node & { __dvdColorIndex?: number }).__dvdColorIndex;
+        const colorTag = coin.getChildByName('ColorRing') && typeof cIdx === 'number'
+            ? `${colorNames[Math.abs(cIdx) % colorNames.length]} `
+            : '';
+        MechanicInteractHUD.instance?.showInspector(
+            `${colorTag}${name} · ${info.tag}${trait}`,
+            tip,
+            2.8,
+        );
     }
 
     /** 为泥潭节点添加物理组件（Kinematic 刚体 + 传感器碰撞体 + MudController） */
@@ -2091,12 +2532,19 @@ export class GameLogic extends Component {
         }
         this._props.length = 0;
         this._muds.length = 0;
+        this._coinsInMud.clear();
+        this._slides.length = 0;
         this._bombCoins.length = 0;
     }
 
     /** 泥潭摩擦：硬币中心在泥潭区域内时提高线性阻尼，离开后恢复 */
+    private readonly _coinsInMud = new Set<Node>();
+
     private _applyMudFriction(): void {
-        if (this._muds.length === 0) return;
+        if (this._muds.length === 0) {
+            if (this._coinsInMud.size) this._coinsInMud.clear();
+            return;
+        }
         for (const coin of this.coinGroup.children) {
             const rb = coin.getComponent(RigidBody2D);
             if (!rb) continue;
@@ -2114,7 +2562,28 @@ export class GameLogic extends Component {
                     break;
                 }
             }
-            const target = inMud ? this.mudDamping : this.coinDamping;
+            let target = inMud ? this.mudDamping : this.coinDamping;
+            // Smooth detail: sink-squash when a moving coin splashes in, little hop when it pops back out.
+            const wasInMud = this._coinsInMud.has(coin);
+            if (inMud !== wasInMud) {
+                const ctrl = coin.getComponent(CoinController);
+                const speed = rb.linearVelocity.length();
+                if (inMud) {
+                    this._coinsInMud.add(coin);
+                    if (ctrl && speed > 0.6) ctrl.jelly(0.3, 0, 1);
+                } else {
+                    this._coinsInMud.delete(coin);
+                    if (ctrl && speed > 0.6) ctrl.hop(Math.min(18, 9 + speed * 0.25));
+                }
+            }
+            if (inMud) {
+                // Heavy coins plough through mud: only part of the extra drag applies.
+                const heavy = coin.getComponent(HeavyBehavior);
+                if (heavy) {
+                    const resist = Math.max(0, Math.min(1, heavy.mudResist));
+                    target = this.coinDamping + (this.mudDamping - this.coinDamping) * (1 - resist);
+                }
+            }
             if (rb.linearDamping !== target) rb.linearDamping = target;
         }
     }
@@ -2183,6 +2652,9 @@ export class GameLogic extends Component {
 
         // 2.5 泥潭摩擦：硬币中心在泥潭区域内时提高阻尼
         this._applyMudFriction();
+
+        // 2.55 Directional slide tiles (deterministic, only while a shot is in flight)
+        if (this.currentPhase === GamePhase.ANIMATING) this._applySlideTiles(deltaTime);
 
         // 2.6 被動行為（磁鐵、持續減速等）
         BehaviorResolver.tick(deltaTime, this);
@@ -2375,7 +2847,10 @@ export class GameLogic extends Component {
             const closedTable = this.gaps.length === 0;
             const withinWallBand = (v: number) => Math.abs(v) <= hw + this.coinRadius;
 
-            const wallRest = GameLogic.WALL_BOUNCE_RESTITUTION;
+            const ricochet = coin.getComponent(RicochetBehavior);
+            const wallRest = ricochet
+                ? ricochet.previewRestitution(GameLogic.WALL_BOUNCE_RESTITUTION)
+                : GameLogic.WALL_BOUNCE_RESTITUTION;
             if (pos.x > halfW && (closedTable || withinWallBand(pos.x))) {
                 if (!inGap(1, pos.y)) {
                     newX = halfW;
@@ -2421,6 +2896,12 @@ export class GameLogic extends Component {
             }
 
             if (bounced) {
+                // Soft cushion jelly on wall bounces (squash along the wall normal).
+                const hitXWall = newVx !== vel.x;
+                const wallImpact = Math.min(1, Math.hypot(vel.x, vel.y) / Math.max(1, this.velocityFactor * 120));
+                if (wallImpact > 0.12) coin.getComponent(CoinController)?.jelly(wallImpact * 0.55, hitXWall ? 1 : 0, hitXWall ? 0 : 1);
+                // Ricochet coins: consume one boosted bounce (the boosted restitution was already applied above).
+                ricochet?.consumeBounce(GameLogic.WALL_BOUNCE_RESTITUTION);
                 if (coin === this._activeShotCoin && this._hitCoinsThisShot.size === 0) {
                     this._preHitWallBounces++;
                 }
@@ -2719,17 +3200,27 @@ export class GameLogic extends Component {
             this._awardSuccess();
 
             const afterKnockOut = () => {
+                MechanicInteractHUD.instance?.onShotSettled();
                 this._activeShotCoin = null;
 
-                // 教程最后一步完成 → 结束教程，弹出胜利窗口
+                const coinsLeft = this.countCoins();
+                // End the scripted tutorial guide once its last step finishes,
+                // but NEVER end/win the round while 2+ coins are still left on the board!
                 if (this.tutorialManager?.wasLastStep()) {
                     this.tutorialManager.skipTutorial();
+                }
+                if (coinsLeft <= 1) {
+                    this.tutorialManager?.skipTutorial();
                     this._handleGameWin();
+                    return;
+                }
+                if (this._checkOutOfShots()) {
+                    this.tutorialManager?.skipTutorial();
                     return;
                 }
 
                 // 锁定被撞硬币为下一发起手子弹
-                if (this._lastHitCoin) {
+                if (this._lastHitCoin?.isValid && this._lastHitCoin.active) {
                     this._lockedCoin = this._lastHitCoin;
                     this._continueWithLockedCoin();
                 } else {
@@ -2751,6 +3242,10 @@ export class GameLogic extends Component {
                         this._run?.onCoinCleared();
                     },
                     onComplete: (eliminated) => {
+                        MechanicInteractHUD.instance?.onShotSettled();
+                        if (eliminated >= 2 && !this.ladder) {
+                            MechanicInteractHUD.instance?.addBoostCharge(2);
+                        }
                         if (eliminated > 0) {
                             this._lastHitCoin = null;
                             if (chainBonus > 0) {
@@ -2758,13 +3253,13 @@ export class GameLogic extends Component {
                                 this.onScoreUpdate?.(this.score, eliminated);
                             }
                         }
-                        let coinCount = 0;
-                        for (const child of this.coinGroup.children) {
-                            if (child.active && child.getComponent(CoinController)) coinCount++;
-                        }
-                        if (coinCount <= 1) {
+                        if (this.countCoins() <= 1) {
                             this.tutorialManager?.skipTutorial();
                             this._handleGameWin();
+                            return;
+                        }
+                        if (this._checkOutOfShots()) {
+                            this.tutorialManager?.skipTutorial();
                             return;
                         }
                         // Chain Strike already cleared the struck coin; end scripted tutorial cleanly so hand never points at a destroyed coin.
@@ -2795,6 +3290,7 @@ export class GameLogic extends Component {
 
         // 失敗不開結算面板：點一下就把這一拍還原。
         if (this.coinFallCount > 0) {
+            MechanicInteractHUD.instance?.onShotSettled();
             const fallen = this._foulCoin ?? this._activeShotCoin;
             this._failHints?.explainFall(
                 this.coinGroup,
@@ -2808,6 +3304,7 @@ export class GameLogic extends Component {
 
         switch (this.coinHitCount) {
             case 0: {
+                MechanicInteractHUD.instance?.onShotSettled();
                 const shot = this._activeShotCoin;
                 this._failHints?.explain(this.coinGroup, shot?.position.x ?? 0, shot?.position.y ?? 0, 0, null, shot);
                 this._armTapRestart();
@@ -2818,6 +3315,7 @@ export class GameLogic extends Component {
                 this._awardSuccess();
 
                 const afterKnockOut = () => {
+                    MechanicInteractHUD.instance?.onShotSettled();
                     this._activeShotCoin = null;
                     this._run?.onCoinCleared();
 
@@ -2829,6 +3327,7 @@ export class GameLogic extends Component {
                         this._handleGameWin();
                         return;
                     }
+                    if (this._checkOutOfShots()) return;
 
                     if (this._lastHitCoin?.isValid && this._lastHitCoin.active) {
                         this._lockedCoin = this._lastHitCoin;
@@ -2854,6 +3353,10 @@ export class GameLogic extends Component {
                             this._run?.onCoinCleared();
                         },
                         onComplete: (eliminated) => {
+                            MechanicInteractHUD.instance?.onShotSettled();
+                            if (eliminated >= 2 && !this.ladder) {
+                                MechanicInteractHUD.instance?.addBoostCharge(2);
+                            }
                             if (eliminated > 0) {
                                 this._lastHitCoin = null;
                                 if (chainBonus > 0) {
@@ -2869,6 +3372,7 @@ export class GameLogic extends Component {
                                 this._handleGameWin();
                                 return;
                             }
+                            if (this._checkOutOfShots()) return;
                             this.waitingPlayerOperation();
                         },
                     }, shotCoin);
@@ -2946,39 +3450,38 @@ export class GameLogic extends Component {
             if (at) JuiceKit.lastCoinFinisher(this.coinGroup, at, dir.x, dir.y);
             SoundManager.instance?.playSecondaryCollision(1.45);
         } else {
-            const hard = strength >= (this.hitEffectManager?.hardHitThreshold ?? 0.34);
-            // Stronger directional shake + camera punch-zoom so hits slam hard.
-            this.hitEffectManager?.shakeCamera(hard ? 0.3 : 0.16, dir, 12 + strength * 32);
-            if (hard) this.hitEffectManager?.punchZoom(Math.min(1.5, Math.max(0.55, strength * 1.25)));
-            Haptics.hit(Math.min(1, strength * 1.2));
+            const isBank = this._preHitWallBounces >= 1;
+            const boosted = Math.min(1, strength + (isBank ? 0.32 : 0));
+            const hard = isBank || boosted >= (this.hitEffectManager?.hardHitThreshold ?? 0.34);
+            // Stronger directional shake + camera punch-zoom so hits & big bank shots slam hard.
+            this.hitEffectManager?.shakeCamera(hard ? 0.32 : 0.16, dir, 12 + boosted * 34);
+            if (hard) this.hitEffectManager?.punchZoom(Math.min(1.5, Math.max(0.65, boosted * 1.3)));
+            Haptics.hit(Math.min(1, boosted * 1.2));
             if (at) {
-                if (strength >= 0.28) JuiceKit.animeSmash(this.coinGroup, at, dir.x, dir.y, Math.min(1, strength * 1.15));
-                else JuiceKit.impactRing(this.coinGroup, at, dir.x, dir.y, Math.max(0.45, strength));
+                if (boosted >= 0.28) JuiceKit.animeSmash(this.coinGroup, at, dir.x, dir.y, Math.min(1, boosted * 1.18));
+                else JuiceKit.impactRing(this.coinGroup, at, dir.x, dir.y, Math.max(0.45, boosted));
             }
         }
 
-        // Aggressive squash-and-stretch on the struck coin, scaled by impact force.
-        const eff = isFinisher ? 1 : strength;
-        const sx = 1.3 + eff * 0.35;
-        const sy = Math.max(0.42, 0.72 - eff * 0.28);
-        const visual = hit.getChildByName('Sprite') ?? hit;
-        Tween.stopAllByTarget(visual);
-        visual.setScale(1, 1, 1);
-        tween(visual)
-            .to(0.045, { scale: new Vec3(sx, sy, 1) })
-            .to(0.075, { scale: new Vec3(0.76, 1.28, 1) })
-            .to(0.11, { scale: new Vec3(1, 1, 1) })
-            .start();
-
-        // Recoil squash on the striker coin too on hard hits / finisher.
-        if ((isFinisher || strength >= (this.hitEffectManager?.hardHitThreshold ?? 0.38)) && shot?.isValid) {
-            const shotVis = shot.getChildByName('Sprite') ?? shot;
-            Tween.stopAllByTarget(shotVis);
-            shotVis.setScale(1, 1, 1);
-            tween(shotVis)
-                .to(0.04, { scale: new Vec3(0.72, 1.3, 1) })
-                .to(0.09, { scale: new Vec3(1, 1, 1) })
+        // Smooth jelly wobble on both struck coin and striker coin, scaled by impact force.
+        const eff = isFinisher ? 1 : Math.min(1, strength + (this._preHitWallBounces >= 1 ? 0.25 : 0));
+        const hitCtrl = hit.getComponent(CoinController);
+        if (hitCtrl) {
+            hitCtrl.jelly(0.35 + eff * 0.65, dir.x, dir.y);
+        } else {
+            const visual = hit.getChildByName('Sprite') ?? hit;
+            Tween.stopAllByTarget(visual);
+            visual.setScale(1, 1, 1);
+            tween(visual)
+                .to(0.05, { scale: new Vec3(1.22, 0.8, 1) }, { easing: 'quadOut' })
+                .to(0.1, { scale: new Vec3(0.9, 1.1, 1) }, { easing: 'sineInOut' })
+                .to(0.14, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
                 .start();
+        }
+
+        // Softer jelly recoil on the striker coin.
+        if (shot?.isValid && shot !== hit) {
+            shot.getComponent(CoinController)?.jelly(0.2 + eff * 0.4, dir.x, dir.y);
         }
     }
 
@@ -3197,6 +3700,25 @@ export class GameLogic extends Component {
     }
 
     /** 游戏结束处理（整關放棄才走這裡；一般失誤改走 instantRestart） */
+    /**
+     * Level Mode shot budget: when every allowed shot is spent and 2+ coins remain,
+     * the board is lost ("one move short" puzzle pressure). Returns true when it ended the board.
+     */
+    private _checkOutOfShots(): boolean {
+        if (this.ladder || this.shotBudget <= 0) return false;
+        if (this._shotsUsed < this.shotBudget) return false;
+        if (this.countCoins() <= 1) return false;
+        this._setCoinsInteraction(false);
+        if (this.coinGroup?.isValid) {
+            JuiceKit.caption(this.coinGroup, new Vec3(0, 30, 0), 'OUT OF SHOTS', new Color(235, 78, 72, 255), 40, true);
+        }
+        const epoch = this._roundEpoch;
+        this.scheduleOnce(() => {
+            if (epoch === this._roundEpoch) this._handleGameOver();
+        }, 0.9);
+        return true;
+    }
+
     private _handleGameOver(): void {
         if (this._roundEnded) return;
         this._roundEnded = true;
@@ -3316,6 +3838,7 @@ export class GameLogic extends Component {
         this.hitEffectManager?.onLaunch(coin, this);
         this.lastLaunchVelocity.set(velocity.x, velocity.y);
         this.onShotLaunch?.(coin);
+        PulseBehavior.resetShot();
         this.ladder?.onShotLaunched?.(coin);
         this._shotsFired++;
         this._modShotCount++;

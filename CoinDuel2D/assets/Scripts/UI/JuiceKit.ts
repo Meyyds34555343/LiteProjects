@@ -501,9 +501,18 @@ export class JuiceKit {
         } catch { /* read-only console on some runtimes */ }
     }
 
+    /** Hide the Cocos FPS/memory profiler overlay unless `?debug=1` is explicitly passed. */
+    public static hideProfilerStats(): void {
+        try {
+            const search = typeof window !== 'undefined' ? window.location?.search ?? '' : '';
+            if (/(?:^|[?&])debug=1(?:&|$)/i.test(search)) return;
+            profiler?.hideStats();
+        } catch { /* profiler absent in some builds */ }
+    }
+
     public static stripDebugOverlays(root: Node | null, names = ['DebugPanel', 'UIDebugPanel', 'TestPanel']): void {
+        JuiceKit.hideProfilerStats();
         if (DEBUG) return;
-        try { profiler?.hideStats(); } catch { /* profiler absent in some builds */ }
         if (!root?.isValid) return;
         const stack: Node[] = [root];
         while (stack.length) {

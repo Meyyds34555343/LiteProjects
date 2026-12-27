@@ -8,6 +8,8 @@ import { TableController } from '../TableController';
 import { MemeBackdrop } from '../UI/MemeBackdrop';
 import { DvdBackdrop } from '../UI/DvdBackdrop';
 import { LevelGuideHUD } from '../UI/LevelGuideHUD';
+import { LevelPovCamera } from '../UI/LevelPovCamera';
+import { MechanicInteractHUD } from '../UI/MechanicInteractHUD';
 import { SketchDraw, SKETCH_BLUE, SKETCH_INK, SKETCH_YELLOW } from '../UI/SketchDraw';
 import { CoinController } from '../CoinController';
 import { SoundManager } from '../SoundManager';
@@ -109,6 +111,7 @@ export class GameScene extends Component {
 
     protected onLoad(): void {
         ScreenFit.install();
+        SketchDraw.preloadKidFont();
         AndroidBack.setHandler(this._onAndroidBack);
         this._hideRewardPopup();
         // Q 键开关 DebugPanel（提前注册，即使面板初始 inactive 也能生效）
@@ -129,6 +132,7 @@ export class GameScene extends Component {
         if (!this.gameLogic?.isValid) return;
         const { top, bottom } = this._measureHudReserve();
         this.gameLogic.fitCameraToTable(top, bottom, snap);
+        LevelPovCamera.instance?.captureBase();
     }
 
     /**
@@ -169,7 +173,13 @@ export class GameScene extends Component {
     /** HUD buttons the global tap-to-rewind listener must not react to. */
     private _isOnHudButton(screenPoint: Vec2): boolean {
         const ui = this.uiManager;
-        for (const n of [ui?.buttonBack?.node, ui?.buttonMusicSwith?.node, ui?.vibeNode]) {
+        const hudNodes = [
+            ui?.buttonBack?.node,
+            ui?.buttonMusicSwith?.node,
+            ui?.vibeNode,
+            ...(MechanicInteractHUD.instance?.hudButtons ?? []),
+        ];
+        for (const n of hudNodes) {
             if (n?.activeInHierarchy && n.getComponent(UITransform)?.hitTest(screenPoint)) return true;
         }
         return false;
@@ -184,7 +194,9 @@ export class GameScene extends Component {
             // HUD (Back, music, tutorial Skip) inside the notch-safe rect.
             HudSafeArea.apply(uiManager);
         }
-        // Release builds: no FPS/profiler stats, no DebugPanel, no debug hotkeys.
+        // Hide Cocos FPS/memory profiler overlay during normal play (?debug=1 re-enables it).
+        JuiceKit.hideProfilerStats();
+        // Release builds: no DebugPanel, no debug hotkeys.
         if (JuiceKit.isRelease) {
             JuiceKit.stripDebugOverlays(director.getScene());
             this._debugPanel = null;
@@ -201,6 +213,9 @@ export class GameScene extends Component {
         this.gameLogic.enableObstacleAimLine = false;
         this.gameLogic.score = 0;
         this.uiManager.setScore(0);
+
+        const pov = this.getComponent(LevelPovCamera) ?? this.addComponent(LevelPovCamera);
+        pov.bind(this.gameLogic, this.gameLogic.mainCamera?.node ?? null);
 
         // 同步围墙厚度到 GameLogic（反弹边界用）
         this.gameLogic.wallThickness = this.tableController.wallThickness;
@@ -671,6 +686,7 @@ export class GameScene extends Component {
         // 删除现存硬币与场上道具（障碍物/陷阱）
         this.clearCoins();
         this.gameLogic.clearProps();
+        this.gameLogic.shotBudget = 0;
 
         // 注入 prefab 到 GameLogic
         this.gameLogic.blockerPrefab = this.blockerPrefab;
@@ -758,6 +774,7 @@ export class GameScene extends Component {
         this._hideRewardPopup();
         this.clearCoins();
         gl.clearProps();
+        gl.shotBudget = 0;
         gl.enabled = true;
         // 与闯关一致的通用瞄准处理：射线接近目标硬币（判定会碰撞）时显示碰撞位置。
         gl.enableObstacleAimLine = true;
@@ -776,6 +793,8 @@ export class GameScene extends Component {
         this.tableController.drawTable();
 
         // 天梯不需要新手教程或闲置手势提示。
+        // Ladder keeps only the Hitbox Scanner toggle (SCAN) from the Level Mode HUD.
+        MechanicInteractHUD.showForLadder(director.getScene()?.getChildByName('UICanvas'));
         if (this.tutorialManager) {
             this.tutorialManager.skipTutorial();
             this.tutorialManager.enabled = false;
@@ -841,6 +860,7 @@ export class GameScene extends Component {
         const result = this._ladder?.result ?? (playerWon ? 'win' : 'lose');
         this._ladder?.setPaused(false);
         this._ladder?.setHudVisible(false);
+        MechanicInteractHUD.hide();
         this.uiManager.uiConfirm?.close();
         // 结果面板之上会露出音乐按钮的渲染顺序，结算时隐藏。
         if (this.uiManager.buttonMusicSwith?.node) this.uiManager.buttonMusicSwith.node.active = false;
@@ -1013,6 +1033,9 @@ export class GameScene extends Component {
         if (!stage?.tutorial) return steps;
 
         // Goal banner first: "这里要做什么"
+        for (const ruleKey of stage.tutorial.ruleKeys ?? []) {
+            steps.push({ type: 'intro', hintKey: ruleKey, x: 0, y: 0, radius: 0 });
+        }
         steps.push({ type: 'intro', hintKey: stage.tutorial.introKey, x: 0, y: 0, radius: 0 });
 
         // 动态生成 block/mud 介绍步骤（从关卡数据提取位置和大小）
@@ -1087,6 +1110,12 @@ export class GameScene extends Component {
         if (data.table) sync.applyTableConfig(this.tableController, data.table);
 
         // 条目：按 type 字段区分硬币/障碍物/陷阱/炸弹硬币
+        const stageNum = Math.max(1, this._levelIndex + 1);
+        const DVD_UNLOCK_STAGE = 7;
+        const useColorSystem = GameScene.mode === GameMode.Level && stageNum < DVD_UNLOCK_STAGE;
+        const memeColorMap = new Map<string, number>();
+        let nextColorIdx = 0;
+
         const spawnedCoins: Node[] = [];
         for (const item of data.coins) {
             if (item.type === 'block') {
@@ -1095,6 +1124,8 @@ export class GameScene extends Component {
                 this.gameLogic.spawnMudAt(item.x, item.y, item.radius);
             } else if (item.type === 'bomb') {
                 this.gameLogic.spawnBombCoinAt(this.bomberPrefab, item.x, item.y, item.radius);
+            } else if (item.type === 'slide') {
+                this.gameLogic.spawnSlideAt(item.x, item.y, item.width, item.height, item.angle, item.accel);
             } else if (item.type === 'coin') {
                 const node = sync.spawnConfiguredCoin(this.gameLogic, this.coinPrefab, {
                     type: 'coin',
@@ -1118,7 +1149,23 @@ export class GameScene extends Component {
                     const u = codexMeme.coinTextureUrl;
                     if (u) sync.applyCoinSkin(coin, { default: u, idle: u, aim: u, shot: u, hitted: u });
                 }
-                MemeChainLink.tagCoin(coin, codexMeme?.id ?? item.memeId ?? null, (spawnedCoins.length - 1) % 2);
+                const resolvedId = codexMeme?.id ?? item.memeId ?? null;
+                let colorIdx: number;
+                if (resolvedId) {
+                    const existing = memeColorMap.get(resolvedId);
+                    if (existing !== undefined) {
+                        colorIdx = existing;
+                    } else {
+                        colorIdx = nextColorIdx++ % 4;
+                        memeColorMap.set(resolvedId, colorIdx);
+                    }
+                } else {
+                    colorIdx = (spawnedCoins.length - 1) % 2;
+                }
+                if (useColorSystem) {
+                    this._addLevelColorRing(coin, colorIdx);
+                }
+                MemeChainLink.tagCoin(coin, resolvedId, colorIdx);
             } else if (item.type === 'decoy') {
                 // Fake coin: a hard shot ghosts through it, a soft one hits it.
                 const decoy = this.gameLogic.spawnDecoyCoinAt(this.coinPrefab, item.x, item.y, item.radius);
@@ -1128,6 +1175,11 @@ export class GameScene extends Component {
                 spawnedCoins.push(decoy);
             }
         }
+        // Shot budget only applies to real Level Mode play (never Ladder / example replays).
+        const budget = Math.floor(Number(data.shots) || 0);
+        this.gameLogic.shotBudget = GameScene.mode === GameMode.Level && !GameScene.exampleStageMode && budget > 0
+            ? Math.min(99, budget)
+            : 0;
         this.gameLogic.beginLevel();
         this.gameLogic.waitingPlayerOperation();
         this._applyActiveMeme();
@@ -1142,10 +1194,11 @@ export class GameScene extends Component {
             this.gameLogic.hitEffectManager.enableTornado = false;
         }
         // Mutually-exclusive table hazard: Edge Holes and Bounce DVD NEVER appear at the same time!
+        // DVD unlocks later in Level Mode (Stage 5+); earlier stages use the Color Ring system instead.
         const hasAuthoredHoles = (this.tableController?.gaps?.length ?? 0) > 0;
         if (hasAuthoredHoles) {
             DvdBackdrop.setActive(false);
-        } else if (GameScene.exampleStageMode || this._levelIndex + 1 <= 2) {
+        } else if (GameScene.exampleStageMode || stageNum < DVD_UNLOCK_STAGE || !!getStage(stageNum)?.tutorial) {
             DvdBackdrop.setActive(false);
         } else if (data.dvd) {
             DvdBackdrop.setActive(true);
@@ -1170,6 +1223,7 @@ export class GameScene extends Component {
         this._exampleCoins = spawnedCoins.slice();
         if (GameScene.exampleStageMode) {
             LevelGuideHUD.hide();
+            MechanicInteractHUD.hide();
             this.tutorialManager?.skipTutorial();
             this._exampleSavedShots = StageWinReplay.load(this._levelIndex + 1, spawnedCoins.length);
             this._exampleShotIdx = 0;
@@ -1191,13 +1245,26 @@ export class GameScene extends Component {
             };
         }
         this._destroyExampleHud();
-        if (GameScene.mode === GameMode.Level) LevelGuideHUD.ensure();
-        else LevelGuideHUD.hide();
+        if (GameScene.mode === GameMode.Level) {
+            LevelGuideHUD.ensure();
+            const uiCanvas = director.getScene()?.getChildByName('UICanvas');
+            MechanicInteractHUD.showForStage(uiCanvas);
+            MechanicInteractHUD.instance?.setShotBudget(0, this.gameLogic.shotBudget);
+            const focusCoin = spawnedCoins[1] ?? spawnedCoins[0] ?? null;
+            LevelPovCamera.instance?.captureBase();
+            LevelPovCamera.instance?.playStageIntro(
+                focusCoin?.position.x ?? 0,
+                focusCoin?.position.y ?? 0,
+            );
+        } else {
+            LevelGuideHUD.hide();
+            MechanicInteractHUD.hide();
+        }
 
         // Campaign only: guided tutorial on stages 1–4 (+ block/mud intro). Never in Ladder.
         const stageCfg = getStage(this._levelIndex + 1);
         if (GameScene.mode === GameMode.Level && this._levelIndex >= 0 && this.tutorialManager
-            && (isTutorialStage(this._levelIndex + 1) || !!stageCfg?.introduces?.length)) {
+            && (isTutorialStage(this._levelIndex + 1) || !!stageCfg?.introduces?.length || !!stageCfg?.tutorial)) {
             this.tutorialManager.skipTutorial();
             this.tutorialManager.gameLogic = this.gameLogic;
             this.tutorialManager.uiManager = this.uiManager;
@@ -1210,6 +1277,40 @@ export class GameScene extends Component {
                 this._fitCamera();
             }
         }
+    }
+
+    /** Beveled enamel color ring for early Level Mode stages (before DVD unlocks at Stage 5+). */
+    private _addLevelColorRing(coin: Node, colorIdx: number): void {
+        const palette = [
+            new Color(235, 78, 72, 255),   // Red
+            new Color(62, 146, 240, 255),  // Blue
+            new Color(66, 198, 92, 255),   // Green
+            new Color(242, 188, 52, 255),  // Gold
+        ];
+        const idx = Math.abs(colorIdx) % palette.length;
+        (coin as unknown as { __dvdColorIndex?: number }).__dvdColorIndex = idx;
+        if (coin.getChildByName('ColorRing')) return;
+        const ring = new Node('ColorRing');
+        ring.layer = coin.layer;
+        coin.addChild(ring);
+        ring.setPosition(0, 0, 0);
+        const ut = coin.getComponent(UITransform);
+        const r0 = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : (this.gameLogic?.coinRadius ?? 32);
+        ring.addComponent(UITransform).setContentSize(r0 * 2.2, r0 * 2.2);
+        const g = ring.addComponent(Graphics);
+        const r = r0 * 0.95;
+        g.strokeColor = new Color(36, 30, 26, 225);
+        g.lineWidth = 8.5;
+        g.circle(0, 0, r);
+        g.stroke();
+        g.strokeColor = palette[idx];
+        g.lineWidth = 5.2;
+        g.circle(0, 0, r);
+        g.stroke();
+        g.strokeColor = new Color(255, 255, 255, 130);
+        g.lineWidth = 1.8;
+        g.arc(0, 0, r + 1, Math.PI * 0.58, Math.PI * 1.05, false);
+        g.stroke();
     }
 
     /**

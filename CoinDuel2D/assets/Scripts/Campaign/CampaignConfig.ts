@@ -43,6 +43,8 @@ export interface StageDragStep {
 export interface StageTutorial {
     /** i18n key for the goal banner shown before the drag steps. */
     introKey: string;
+    /** Core rule callouts shown first (e.g. "hit only ONE coin"); banner only, tap or wait to continue. */
+    ruleKeys?: string[];
     /** Guided drags, executed in order. */
     drags: StageDragStep[];
 }
@@ -106,6 +108,9 @@ export function abilityOfLevelItem(item: { type: string; memeId?: string; behavi
 /** Number of stages that carry the beginner tutorial. */
 export const TUTORIAL_STAGE_COUNT = 4;
 
+/** Ladder Mode unlocks after clearing this Level Mode stage. */
+export const LADDER_UNLOCK_STAGE = 6;
+
 /**
  * Fallback star thresholds for stages that do not have an explicit
  * CampaignStageConfig (i.e. stages after the tutorial block).
@@ -122,6 +127,7 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
         stars: { two: 2, three: 3 },
         tutorial: {
             introKey: 'tutorial_l1_intro',
+            ruleKeys: ['tutorial_rule_one_coin'],
             drags: [
                 // 3-second instant Chain Strike hook: 1 flick shatters all 3 clustered Doges!
                 { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1, final: true, powerFeedback: true },
@@ -136,6 +142,7 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
         stars: { two: 2, three: 4 },
         tutorial: {
             introKey: 'tutorial_l2_intro',
+            ruleKeys: ['tutorial_rule_two_coins_foul', 'tutorial_rule_rewind'],
             drags: [
                 // Hit the top-left Pepe to trigger a 3-coin Row Rect Chain Strike across the top!
                 { hintKey: 'tutorial_l2_drag_a', source: 0, target: 1, final: true },
@@ -172,7 +179,22 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
 
     // ── Chapter 2 · 冰凍貓 Freeze: hitting it stops your shot dead; as a shooter it parks its target.
     chapterStage(5, 2, ['freeze']),
-    chapterStage(6, 3),
+    // Stage 6 · Set It Up: hit another coin so it rolls INTO its twins' zone and chains when it stops.
+    // Clearing it unlocks Ladder Mode (everything learned so far is used there).
+    {
+        id: 6,
+        file: '6.json',
+        nameKey: 'stage_6_name',
+        win: { type: 'CLEAR_ALL' },
+        stars: { two: 2, three: 3 },
+        tutorial: {
+            introKey: 'tutorial_l6_intro',
+            ruleKeys: ['tutorial_rule_setup'],
+            drags: [
+                { hintKey: 'tutorial_l6_drag_a', source: 0, target: 1, final: true, powerFeedback: true },
+            ],
+        },
+    },
     chapterStage(7, 4),
     chapterStage(8, 3),
     // ── Chapter 3 · 閃身 Flash: it jumps aside — never line a coin up behind it.

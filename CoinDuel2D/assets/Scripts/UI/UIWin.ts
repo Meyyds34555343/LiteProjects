@@ -214,6 +214,8 @@ export class UIWin extends Component {
         this.node.active = true;
         UITweens.showDim(this.node);
         const board = this.node.getChildByName('Board');
+        // Kid sketchbook page: paper card, yellow crayon ribbon, crayon buttons, ink labels.
+        SketchDraw.sketchifyResultBoard(board, SKETCH_YELLOW, 410);
         UITweens.panelIn(board ?? this.node);
         this._showPerfect(!!opts?.perfect, board, opts?.perfectVfx ?? 'confetti');
         this._showPayoff(opts?.payoff ?? null, board);

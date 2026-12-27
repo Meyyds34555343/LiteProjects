@@ -11,7 +11,7 @@ import { MemeRewardPopup } from './UI/MemeRewardPopup';
 import { TargetIndicator } from './Effects/TargetIndicator';
 import { Haptics } from './UI/Haptics';
 import { Graphics, Widget } from 'cc';
-import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_RED, SKETCH_YELLOW } from './UI/SketchDraw';
+import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from './UI/SketchDraw';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIManager')
@@ -77,6 +77,12 @@ export class UIManager extends Component {
         SketchDraw.sketchifyNode(this.buttonMusicSwith?.node, SKETCH_BLUE, 702, { tilt: -2.0, keepSprite: true, scribbleDensity: 7 });
         SketchDraw.sketchifyNode(this.uiLevelPanel, SKETCH_YELLOW, 703, { tilt: -1.6, paperBase: true, scribbleDensity: 11 });
         SketchDraw.sketchifyNode(this.uiScorePanel, SKETCH_GREEN, 704, { tilt: 1.4, paperBase: true, scribbleDensity: 11 });
+        if (this.labelCoinsLeft?.node?.isValid) {
+            SketchDraw.sketchifyNode(this.labelCoinsLeft.node, SKETCH_PAPER, 706, { tilt: -1.0, paperBase: true, scribbleDensity: 12 });
+            SketchDraw.styleLabel(this.labelCoinsLeft, true);
+        }
+        if (this.labelLevel) SketchDraw.styleLabel(this.labelLevel, true);
+        if (this.labelScore) SketchDraw.styleLabel(this.labelScore, true);
     }
 
     private _vibeNode: Node | null = null;
@@ -212,8 +218,8 @@ export class UIManager extends Component {
         if (!this.labelScore) return;
         this.labelScore.string = multiplier > 1 ? `${shown}  x${rate}` : shown;
         this.labelScore.color = multiplier > 1
-            ? new Color(255, 214, 90, 255)
-            : new Color(255, 255, 255, 255);
+            ? new Color(176, 98, 18, 255)
+            : SKETCH_INK;
         if (gain > 0) this._popScore(gain);
     }
 
@@ -227,8 +233,8 @@ export class UIManager extends Component {
         // Was a hardcoded Chinese template, so English players saw 剩餘: N.
         label.string = I18n.t('game_coins_left', { count });
         const lastTwo = count > 0 && count <= 2;
-        label.color = lastTwo ? new Color(255, 214, 90, 255) : new Color(255, 255, 255, 255);
-        label.fontSize = lastTwo ? 28 : 24;
+        label.color = lastTwo ? new Color(196, 56, 48, 255) : SKETCH_INK;
+        label.fontSize = lastTwo ? 24 : 21;
     }
 
     /** Close win / fail / rank / confirm so only one overlay can be visible. */

@@ -64,6 +64,15 @@ export class CampaignProgress {
         return Number.isFinite(value) ? Math.max(0, Math.min(3, value)) : 0;
     }
 
+    /** Total stars earned across stages `1..stageCount` (used for 3-star milestone rewards). */
+    public static getTotalStars(stageCount = 12): number {
+        let total = 0;
+        for (let i = 1; i <= stageCount; i++) {
+            total += CampaignProgress.getStars(i);
+        }
+        return total;
+    }
+
     /** Best score recorded on a stage. */
     public static getBest(stageId: number): number {
         const value = Number(CampaignProgress.data.best[String(stageId)] ?? 0);

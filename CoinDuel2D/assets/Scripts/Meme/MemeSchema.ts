@@ -125,7 +125,18 @@ export interface LevelBombConfig {
     behaviors?: string[];
 }
 
-export type LevelItemConfig = CoinConfig | LevelBlockConfig | LevelMudConfig | LevelBombConfig;
+/** Directional slide tile (deterministic conveyor push along `angle` degrees). */
+export interface LevelSlideConfig {
+    type: 'slide';
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+    angle?: number;
+    accel?: number;
+}
+
+export type LevelItemConfig = CoinConfig | LevelBlockConfig | LevelMudConfig | LevelBombConfig | LevelSlideConfig;
 
 /** 遠端／本地關卡。相容舊 LevelData，並支援 canshot / behaviors / skins。 */
 export interface LevelConfig {
@@ -135,6 +146,8 @@ export interface LevelConfig {
     wall: { thickness: number };
     /** 桌面熱換皮 */
     table?: TableConfig;
+    /** Level Mode shot budget (omit / 0 = unlimited). */
+    shots?: number;
     coins: LevelItemConfig[];
 }
 

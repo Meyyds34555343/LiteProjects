@@ -29,6 +29,8 @@ import { TableController, GapInfo } from '../TableController';
 import { SoundManager } from '../SoundManager';
 import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
 import { MemeChainLink } from '../Meme/MemeChainLink';
+import { KidArt } from '../UI/KidArt';
+import { DisasterBackdrop } from '../UI/DisasterBackdrop';
 import { LadderContent } from './LadderContent';
 import { dealFaces, facesMatch, legalTargets, MatchFace } from './LadderContentSchema';
 import type { LadderTier } from './LadderContentSchema';
@@ -76,7 +78,7 @@ interface Obstacle { x: number; y: number; r: number }
 @ccclass('LadderManager')
 export class LadderManager extends Component {
     @property({ tooltip: '每回合限时（秒）' })
-    public turnSeconds: number = 10;
+    public turnSeconds: number = 9;
 
     @property({ tooltip: 'AI 命中率 0..1（越高抖动越小）' })
     public aiAccuracy: number = 0.7;
@@ -85,7 +87,7 @@ export class LadderManager extends Component {
     public aiShotPower: number = 1;
 
     @property({ tooltip: 'AI 出手前等待（秒）' })
-    public aiDelay: number = 0.7;
+    public aiDelay: number = 0.48;
 
     /** Set by GameScene before setup(). */
     public skinApplier: LadderSkinApplier | null = null;
@@ -223,6 +225,14 @@ export class LadderManager extends Component {
         MemeChainLink.setVisible(true);
         this._spawnObstacles();
         this._spawnBoard();
+        this._lastThunderShot = -1;
+        this._planThunder();
+        // Decorative disaster scenery behind the board for this rank (editable per tier in the web editor).
+        const world = this._gl.node.parent;
+        if (world?.isValid) {
+            const apron = world.getChildByName('TableApron') ?? world.getChildByName('TableGreen');
+            DisasterBackdrop.show(world, this._tier?.scenery ?? [], apron ? Math.max(0, apron.getSiblingIndex()) : 0);
+        }
         // _state starts as 'ended' (nothing to update before setup); _beginTurn ignores ended matches.
         this._state = 'resolving';
         this._beginTurn('player');
@@ -548,10 +558,17 @@ export class LadderManager extends Component {
         }
         this._state = 'resolving';
         const token = ++this._turnToken;
+        // Thunder: every 2nd shot, lightning zaps the telegraphed zone before the next turn.
+        if (this._demoStep === 0 && this._tier?.thunder && this._shots >= 2
+            && this._shots % 2 === 0 && this._shots !== this._lastThunderShot) {
+            this._lastThunderShot = this._shots;
+            this._strikeThunder();
+        }
+        // Royal Match-style snappy loop pacing: trim dead air between settled shot and next turn.
         this.scheduleOnce(() => {
             if (token !== this._turnToken || this._state === 'ended') return;
             this._beginTurn(side === 'player' ? 'ai' : 'player');
-        }, 0.55);
+        }, 0.26);
     }
 
     private _beginTurn(side: LadderSide): void {
@@ -599,9 +616,119 @@ export class LadderManager extends Component {
         }
 
         if (side === 'ai') {
+            // Calm puzzle duel: the AI telegraphs its intended target lane before it shoots.
+            const plannedTarget = this._planAiTarget();
+            this._showAiTelegraph(plannedTarget);
             this.scheduleOnce(() => {
                 if (token === this._turnToken && this._state === 'ai') this._aiShoot();
-            }, Math.max(0.15, this.aiDelay));
+            }, Math.max(0.15, this.aiDelay) + LadderManager.TELEGRAPH_SECONDS);
+        } else {
+            this._hideAiTelegraph();
+        }
+    }
+
+    /** Extra read time for the AI's target telegraph (calm, readable duels). */
+    private static readonly TELEGRAPH_SECONDS = 0.55;
+    private _aiPlannedTarget: Node | null = null;
+    private _telegraphNode: Node | null = null;
+
+    /** Pick the AI's target: nearest legal coin with a clean straight lane, else the nearest legal coin. */
+    private _planAiTarget(): Node | null {
+        const gl = this._gl;
+        const shooter = this._shooter;
+        this._aiPlannedTarget = null;
+        if (!gl || !this._isLive(shooter)) return null;
+        const origin = shooter.position;
+        const targets = Array.from(this._legal).filter((c) => this._isLive(c));
+        if (!targets.length) return null;
+        const illegal = this._liveCoins().filter((c) => c !== shooter && !this._legal.has(c));
+        const r = gl.coinRadius;
+        let target: Node | null = null;
+        let best = Number.POSITIVE_INFINITY;
+        let nearest = targets[0];
+        let bestNearest = Number.POSITIVE_INFINITY;
+        for (const t of targets) {
+            const d = Math.hypot(t.position.x - origin.x, t.position.y - origin.y);
+            if (d < bestNearest) { bestNearest = d; nearest = t; }
+            const clearCoins = illegal.every((c) => this._pointSegDist(c.position.x, c.position.y, origin, t.position) >= 2 * r);
+            const clearWalls = this._obstacles.every((o) => o.r <= 0 || this._pointSegDist(o.x, o.y, origin, t.position) >= o.r + r);
+            if (clearCoins && clearWalls && d < best) { best = d; target = t; }
+        }
+        this._aiPlannedTarget = target ?? nearest;
+        return this._aiPlannedTarget;
+    }
+
+    /** Dashed red lane from the AI shooter to its target + target ring + "AI ▸" tag. */
+    private _showAiTelegraph(target: Node | null): void {
+        this._hideAiTelegraph();
+        const gl = this._gl;
+        const shooter = this._shooter;
+        if (!gl?.coinGroup?.isValid || !target || !this._isLive(shooter)) return;
+        const node = new Node('AiTelegraph');
+        node.layer = gl.coinGroup.layer;
+        gl.coinGroup.addChild(node);
+        node.addComponent(UITransform).setContentSize(gl.tableWidth || 1280, gl.tableHeight || 720);
+        const g = node.addComponent(Graphics);
+        const r = gl.coinRadius;
+        const ax = shooter.position.x;
+        const ay = shooter.position.y;
+        const bx = target.position.x;
+        const by = target.position.y;
+        const len = Math.hypot(bx - ax, by - ay);
+        const red = new Color(222, 72, 64, 230);
+        if (len > 2 * r + 4) {
+            const ux = (bx - ax) / len;
+            const uy = (by - ay) / len;
+            const start = r + 4;
+            const end = len - r - 4;
+            g.strokeColor = red;
+            g.lineWidth = 3;
+            for (let s = start; s < end; s += 18) {
+                const e = Math.min(end, s + 10);
+                g.moveTo(ax + ux * s, ay + uy * s);
+                g.lineTo(ax + ux * e, ay + uy * e);
+            }
+            g.stroke();
+        }
+        g.fillColor = new Color(222, 72, 64, 40);
+        g.circle(bx, by, r + 10);
+        g.fill();
+        g.strokeColor = red;
+        g.lineWidth = 3;
+        g.circle(bx, by, r + 10);
+        g.stroke();
+        g.strokeColor = SKETCH_INK;
+        g.lineWidth = 1.6;
+        g.circle(bx, by, r + 15);
+        g.stroke();
+
+        const tag = new Node('AiTelegraphTag');
+        tag.layer = node.layer;
+        node.addChild(tag);
+        tag.setPosition(bx, by + r + 28, 0);
+        tag.addComponent(UITransform).setContentSize(120, 26);
+        const lbl = tag.addComponent(Label);
+        lbl.fontSize = 16;
+        lbl.lineHeight = 22;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        SketchDraw.styleLabel(lbl, true);
+        lbl.color = new Color(200, 56, 50, 255);
+        lbl.string = 'AI ▸ TARGET';
+
+        const op = node.addComponent(UIOpacity);
+        op.opacity = 0;
+        tween(op).to(0.16, { opacity: 255 }).start();
+        this._telegraphNode = node;
+    }
+
+    private _hideAiTelegraph(): void {
+        const n = this._telegraphNode;
+        this._telegraphNode = null;
+        if (n?.isValid) {
+            const op = n.getComponent(UIOpacity);
+            if (op) Tween.stopAllByTarget(op);
+            n.destroy();
         }
     }
 
@@ -651,27 +778,19 @@ export class LadderManager extends Component {
         }
         const gl = this._gl;
         const shooter = this._shooter;
+        this._hideAiTelegraph();
         if (!gl || !this._isLive(shooter)) return;
 
         const origin = shooter.position;
         const targets = Array.from(this._legal).filter((c) => this._isLive(c));
         if (!targets.length) return; // turn will time out
 
-        // Prefer the nearest target whose straight path avoids illegal coins and walls.
-        const illegal = this._liveCoins().filter((c) => c !== shooter && !this._legal.has(c));
-        const r = gl.coinRadius;
-        let target: Node | null = null;
-        let best = Number.POSITIVE_INFINITY;
-        let nearest = targets[0];
-        let bestNearest = Number.POSITIVE_INFINITY;
-        for (const t of targets) {
-            const d = Math.hypot(t.position.x - origin.x, t.position.y - origin.y);
-            if (d < bestNearest) { bestNearest = d; nearest = t; }
-            const clearCoins = illegal.every((c) => this._pointSegDist(c.position.x, c.position.y, origin, t.position) >= 2 * r);
-            const clearWalls = this._obstacles.every((o) => o.r <= 0 || this._pointSegDist(o.x, o.y, origin, t.position) >= o.r + r);
-            if (clearCoins && clearWalls && d < best) { best = d; target = t; }
-        }
-        if (!target) target = nearest;
+        // Shoot at the telegraphed target if it is still a live legal coin; otherwise re-plan.
+        let target: Node | null = this._isLive(this._aiPlannedTarget) && this._legal.has(this._aiPlannedTarget)
+            ? this._aiPlannedTarget
+            : this._planAiTarget();
+        this._aiPlannedTarget = null;
+        if (!target) return;
 
         let angle = Math.atan2(target.position.y - origin.y, target.position.x - origin.x);
         const accuracy = Math.min(1, Math.max(0, this.aiAccuracy));
@@ -689,6 +808,7 @@ export class LadderManager extends Component {
         this._state = 'ended';
         this._result = result;
         this._turnToken++;
+        this._hideAiTelegraph();
         this._showLegal(false);
         this._hideSelfMarker();
         this.setHudVisible(false);
@@ -742,6 +862,10 @@ export class LadderManager extends Component {
         MemeChainLink.instance?.cancelCascade();
         gl.hitEffectManager?.cancelHitStop();
         JuiceKit.clearFx();
+        this._hideAiTelegraph();
+        this._aiPlannedTarget = null;
+        this._clearThunderMark();
+        this._thunderSpot = null;
         for (const c of this._coins) {
             if (c?.isValid) {
                 Tween.stopAllByTarget(c);
@@ -926,6 +1050,102 @@ export class LadderManager extends Component {
             // Mud is a sensor: coins may roll through it, but none should *start* inside it.
             this._obstacles.push({ x: p.x, y: p.y, r: -mudR });
         }
+
+        // Dragon fire lanes (harder ranks): deterministic gust strips coins roll through, never start in.
+        const fireW = 300;
+        const fireH = 72;
+        const angles = [0, 90, 180, -90];
+        for (let i = 0; i < (tier.fire ?? 0); i++) {
+            const p = this._freeSpot(placed(), fireW / 2 + r, maxX * 0.75, maxY * 0.7);
+            if (!p) break;
+            const angle = angles[Math.floor(Math.random() * angles.length)];
+            gl.spawnSlideAt(p.x, p.y, fireW, fireH, angle, 36, 'fire');
+            this._obstacles.push({ x: p.x, y: p.y, r: -(fireW / 2) });
+        }
+    }
+
+    // ── Thunder cloud (harder ranks): every 2 shots lightning zaps a telegraphed zone ──
+    private static readonly THUNDER_R = 115;
+    private _thunderSpot: Vec3 | null = null;
+    private _thunderNode: Node | null = null;
+    private _lastThunderShot = -1;
+
+    /** Pick (and telegraph) where the next lightning will strike. */
+    private _planThunder(): void {
+        this._clearThunderMark();
+        const gl = this._gl;
+        if (!gl?.coinGroup?.isValid || !(this._tier?.thunder)) return;
+        const { maxX, maxY } = this._area();
+        const spot = new Vec3((Math.random() * 2 - 1) * maxX * 0.8, (Math.random() * 2 - 1) * maxY * 0.8, 0);
+        this._thunderSpot = spot;
+        const R = LadderManager.THUNDER_R;
+        const node = new Node('ThunderMark');
+        node.layer = gl.coinGroup.layer;
+        gl.coinGroup.addChild(node);
+        node.setSiblingIndex(0); // under the coins
+        node.setPosition(spot);
+        node.addComponent(UITransform).setContentSize(R * 2.4, R * 2.4);
+        const g = node.addComponent(Graphics);
+        g.fillColor = new Color(255, 226, 90, 46);
+        g.circle(0, 0, R);
+        g.fill();
+        g.strokeColor = new Color(214, 160, 20, 230);
+        g.lineWidth = 3;
+        const dashes = 22;
+        for (let k = 0; k < dashes; k++) {
+            const a0 = (k / dashes) * Math.PI * 2;
+            const a1 = a0 + (Math.PI * 2) / dashes * 0.55;
+            g.arc(0, 0, R, a0, a1, false);
+            g.stroke();
+        }
+        // Kid-drawn angry storm cloud hovering over the zone (crayon ring stays as fallback)
+        const cloud = new Node('ThunderCloud');
+        cloud.layer = node.layer;
+        node.addChild(cloud);
+        cloud.setPosition(0, R * 0.15, 0);
+        cloud.addComponent(UITransform).setContentSize(R * 1.1, R * 1.1);
+        KidArt.attach(cloud, KidArt.THUNDER, R * 1.1, R * 1.1);
+        const op = node.addComponent(UIOpacity);
+        op.opacity = 0;
+        tween(op).to(0.25, { opacity: 220 }).start();
+        this._thunderNode = node;
+    }
+
+    private _clearThunderMark(): void {
+        const n = this._thunderNode;
+        this._thunderNode = null;
+        if (n?.isValid) {
+            const op = n.getComponent(UIOpacity);
+            if (op) Tween.stopAllByTarget(op);
+            n.destroy();
+        }
+    }
+
+    /** Lightning strike: every coin centred in the zone switches to the next ring colour (changes what it matches). */
+    private _strikeThunder(): void {
+        const gl = this._gl;
+        const spot = this._thunderSpot;
+        if (!gl || !spot) return;
+        const R = LadderManager.THUNDER_R;
+        const colors = Math.max(1, Math.min(RING_COLORS.length, this._tier?.colors ?? 2));
+        let zapped = 0;
+        if (colors > 1) {
+            for (const c of this._liveCoins()) {
+                if (Math.hypot(c.position.x - spot.x, c.position.y - spot.y) > R) continue;
+                const face = this._faces.get(c);
+                if (!face) continue;
+                face.color = (face.color + 1) % colors;
+                c.getChildByName('ColorRing')?.destroy();
+                this._addColorRing(c, face.color % RING_COLORS.length);
+                MemeChainLink.tagCoin(c, face.meme, face.color % RING_COLORS.length);
+                zapped++;
+            }
+        }
+        this._fxCaption(spot.clone(), zapped > 0 ? `⚡ ZAP! ×${zapped}` : '⚡ ZAP!', SCORE_GOLD, 30);
+        gl.hitEffectManager?.shakeCamera(0.22, new Vec2(0, -1), 14);
+        SoundManager.instance?.playCollisionWall();
+        Haptics.hit(0.8);
+        this._planThunder();
     }
 
     private _spawnBoard(): void {
@@ -958,6 +1178,17 @@ export class LadderManager extends Component {
             MemeChainLink.tagCoin(coin, face.meme, face.color % RING_COLORS.length);
             const rb = coin.getComponent(RigidBody2D);
             if (rb) rb.linearDamping = gl.coinDamping;
+        }
+        // Coin archetypes learned in Level Mode (Heavy / Ricochet / Pulse) on harder ranks (never the shooter).
+        const specials = Math.min(this._tier?.specials ?? 0, Math.max(0, this._coins.length - 2));
+        if (specials > 0) {
+            const ids = ['HeavyBehavior', 'RicochetBehavior', 'PulseBehavior'];
+            const pool = this._coins.slice(1);
+            for (let i = pool.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+            }
+            for (let i = 0; i < specials; i++) gl.attachCoinBehavior(pool[i], ids[i % ids.length]);
         }
         this._shooter = this._coins[0] ?? null;
         this._totalTargets = Math.max(1, this._coins.length - 1);

@@ -1,6 +1,7 @@
 import { _decorator, Color, Component, Graphics, Label, Node, Sprite, SpriteFrame, resources, UITransform, Prefab, instantiate } from 'cc';
 import { DvdBackdrop } from './UI/DvdBackdrop';
 import { SketchDraw, SKETCH_BROWN, SKETCH_INK, SKETCH_YELLOW } from './UI/SketchDraw';
+import { KidArt } from './UI/KidArt';
 const { ccclass, property } = _decorator;
 
 /** 单个缺口的定义 */
@@ -121,13 +122,21 @@ export class TableController extends Component {
         this._tableSprite.sizeMode = Sprite.SizeMode.CUSTOM;
         this._tableSprite.type = Sprite.Type.SIMPLE;
 
-        resources.load('textures/table_1/spriteFrame', SpriteFrame, (err, sf) => {
-            if (!this.isValid) return;
-            if (!err && sf && this._tableSprite?.isValid) {
-                this._tableSprite.spriteFrame = sf;
-            } else {
-                console.warn('[TableController] 加载桌面纹理失败:', err);
+        // Kid crayon sketchbook paper page (falls back to the bundled table_1 texture if not imported yet)
+        KidArt.loadFrame(KidArt.TABLE, (kidSf) => {
+            if (!this.isValid || !this._tableSprite?.isValid) return;
+            if (kidSf) {
+                this._tableSprite.spriteFrame = kidSf;
+                return;
             }
+            resources.load('textures/table_1/spriteFrame', SpriteFrame, (err, sf) => {
+                if (!this.isValid) return;
+                if (!err && sf && this._tableSprite?.isValid) {
+                    this._tableSprite.spriteFrame = sf;
+                } else {
+                    console.warn('[TableController] 加载桌面纹理失败:', err);
+                }
+            });
         });
 
         // 经典 DVD 弹跳屏保标志（叠加在桌面底图之上，与同色硬币碰撞时会推开硬币）
@@ -270,6 +279,26 @@ export class TableController extends Component {
             inkWidth: 3.2,
             wobble: 3.6,
         });
+
+        // Spiral-notebook wire binder rings along the left edge of the sketchbook cover
+        const ringCount = 9;
+        const spanH = this.tableHeight * 0.84;
+        for (let i = 0; i < ringCount; i++) {
+            const ry = -spanH / 2 + (spanH / (ringCount - 1)) * i;
+            // Punch hole on the cover
+            g.fillColor = new Color(36, 30, 26, 210);
+            g.circle(-hw + 12, ry, 5.2);
+            g.fill();
+            // Curved wire loop wrapping the left spine
+            g.strokeColor = new Color(56, 52, 48, 235);
+            g.lineWidth = 3.2;
+            g.arc(-hw - 2, ry, 13, Math.PI * 0.28, Math.PI * 1.72, false);
+            g.stroke();
+            g.strokeColor = new Color(245, 240, 228, 170);
+            g.lineWidth = 1.4;
+            g.arc(-hw - 3, ry + 1, 12, Math.PI * 0.55, Math.PI * 1.25, false);
+            g.stroke();
+        }
     }
 
     /**
@@ -320,6 +349,51 @@ export class TableController extends Component {
         for (let r = 1; r < rows; r++) {
             const y = hh - r * cellH;
             SketchDraw.line(g, -hw + 4, y, hw - 4, y, rand, 1.6, 2);
+        }
+        g.stroke();
+
+        // 1.5 Authentic school-notebook red left margin line + subtle corner doodles (low opacity so coins pop)
+        g.strokeColor = new Color(214, 92, 92, 68);
+        g.lineWidth = 1.8;
+        const marginX = -hw + cellW * 0.62;
+        SketchDraw.line(g, marginX, -hh + 6, marginX, hh - 6, rand, 1.2, 2);
+        g.stroke();
+
+        // Subtle kid-drawn corner margin doodles (tiny star, cloud, spiral)
+        g.strokeColor = new Color(72, 98, 138, 62);
+        g.lineWidth = 1.6;
+        // Top-right tiny hand-drawn 5-point star
+        const sx = hw - 36;
+        const sy = hh - 30;
+        for (let k = 0; k <= 5; k++) {
+            const a = ((k * 2) % 5) * ((Math.PI * 2) / 5) - Math.PI / 2;
+            const px = sx + Math.cos(a) * 11;
+            const py = sy + Math.sin(a) * 11;
+            if (k === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+        }
+        g.stroke();
+        // Top-left tiny fluffy doodle cloud
+        const cx = -hw + 44;
+        const cy = hh - 28;
+        g.strokeColor = new Color(84, 124, 158, 56);
+        g.arc(cx - 8, cy, 7, Math.PI * 0.5, Math.PI * 1.5, false);
+        g.arc(cx, cy + 4, 8, Math.PI, Math.PI * 2, true);
+        g.arc(cx + 9, cy, 7, -Math.PI * 0.5, Math.PI * 0.5, false);
+        g.moveTo(cx - 8, cy - 7);
+        g.lineTo(cx + 9, cy - 7);
+        g.stroke();
+        // Bottom-left tiny spiral doodle
+        const bx = -hw + 36;
+        const by = -hh + 34;
+        g.strokeColor = new Color(168, 118, 72, 54);
+        for (let t = 0; t <= 16; t++) {
+            const a = t * 0.55;
+            const r = 1.5 + t * 0.6;
+            const px = bx + Math.cos(a) * r;
+            const py = by + Math.sin(a) * r;
+            if (t === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
         }
         g.stroke();
 

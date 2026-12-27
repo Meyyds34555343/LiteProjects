@@ -5,6 +5,7 @@
     "wall": {
         "thickness": 64
     },
+    "shots": 4,
     "coins": [
         {
             "type": "coin",

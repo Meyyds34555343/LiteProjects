@@ -493,6 +493,9 @@ function coinColor(kind?: string): string {
         case 'bomb': return '#ef5350';
         case 'block': return '#78909c';
         case 'mud': return '#a1887f';
+        case 'heavy': return '#90a4ae';
+        case 'pulse': return '#ce93d8';
+        case 'ricochet': return '#ffb74d';
         default: return '#eceff1';
     }
 }

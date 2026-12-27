@@ -1,6 +1,7 @@
 import {
-    _decorator, Color, Component, Graphics, Label, Node, Tween, UITransform, Vec2,
+    _decorator, AudioClip, Color, Component, Graphics, Label, Node, resources, Tween, UITransform, Vec2, Vec3,
 } from 'cc';
+import { JuiceKit } from '../UI/JuiceKit';
 import type { GameLogic } from '../GameLogic';
 import { CoinController } from '../CoinController';
 import { BombCoinMarker } from '../BombCoinMarker';
@@ -60,9 +61,16 @@ export class MemeChainLink extends Component {
     private _cascadeToken = 0;
     private _isCascading = false;
     private _aimPreview: { shooter: Node; x: number; y: number } | null = null;
+    private _boostMult = 1.0;
+    private _chainComboStreak = 0;
 
     public static get instance(): MemeChainLink | null {
         return MemeChainLink._instance?.isValid ? MemeChainLink._instance : null;
+    }
+
+    /** Temporarily scale Chain Strike search shapes (e.g. +35% from Level Mode BOOST ability). */
+    public setBoostMultiplier(mult: number): void {
+        this._boostMult = Math.max(1.0, Math.min(2.0, mult || 1.0));
     }
 
     public get isCascading(): boolean {
@@ -132,6 +140,14 @@ export class MemeChainLink extends Component {
 
     protected onLoad(): void {
         MemeChainLink._instance = this;
+        // Warm the Coin Strike stinger so the first DUANG! is never late.
+        if (!MemeChainLink._duangClip && !MemeChainLink._duangLoading) {
+            MemeChainLink._duangLoading = true;
+            resources.load('sounds/chain_duang', AudioClip, (err, c) => {
+                MemeChainLink._duangLoading = false;
+                if (!err && c) MemeChainLink._duangClip = c;
+            });
+        }
         const arrowNode = new Node('ChainShapes');
         arrowNode.layer = this.node.layer;
         this.node.addChild(arrowNode);
@@ -142,26 +158,26 @@ export class MemeChainLink extends Component {
         this.node.addChild(beamNode);
         this._beamGfx = beamNode.addComponent(Graphics);
 
-        // Clean reusable "CHAIN ×N!" / "FULL CLEAR!!" badge shown on the active ready cluster
+        // Compact reusable "CHAIN ×N!" / "FULL CLEAR!!" badge shown on the active ready cluster
         const badge = new Node('ChainReadyBadge');
         badge.layer = this.node.layer;
         this.node.addChild(badge);
-        badge.addComponent(UITransform).setContentSize(132, 30);
-        badge.angle = -2.8;
+        badge.addComponent(UITransform).setContentSize(112, 25);
+        badge.angle = -2.2;
         const bg = badge.addComponent(Graphics);
-        SketchDraw.box(bg, -66, -15, 132, 30, SKETCH_YELLOW, 808, {
+        SketchDraw.box(bg, -56, -12.5, 112, 25, SKETCH_YELLOW, 808, {
             paperBase: false,
             scribbleDensity: 8,
-            inkWidth: 2.2,
-            wobble: 1.8,
+            inkWidth: 2.0,
+            wobble: 1.5,
         });
         const txtNode = new Node('Txt');
         txtNode.layer = badge.layer;
         badge.addChild(txtNode);
-        txtNode.addComponent(UITransform).setContentSize(124, 28);
+        txtNode.addComponent(UITransform).setContentSize(106, 24);
         const lbl = txtNode.addComponent(Label);
-        lbl.fontSize = 15;
-        lbl.lineHeight = 28;
+        lbl.fontSize = 13;
+        lbl.lineHeight = 24;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
         SketchDraw.styleLabel(lbl, true);
@@ -184,6 +200,7 @@ export class MemeChainLink extends Component {
     public cancelCascade(): void {
         this._cascadeToken++;
         this._isCascading = false;
+        this._chainComboStreak = 0;
         this.unscheduleAllCallbacks();
         this._activeBeams.length = 0;
         this._rings.length = 0;
@@ -291,19 +308,48 @@ export class MemeChainLink extends Component {
         if (this._readyBadge?.isValid) this._readyBadge.active = false;
 
         if (poppedCount > 0) {
-            const pops = Math.min(4, poppedCount);
-            SoundManager.instance?.playCollisionCoin(1.15);
+            // Signature Coin Strike "DUANG!" (original synthesized cartoon twang), pitched up on bigger chains.
+            MemeChainLink._playDuang(Math.min(1.35, 1 + Math.max(0, poppedCount - 2) * 0.06));
+            if (gl.coinGroup?.isValid && anchor?.isValid) {
+                JuiceKit.caption(gl.coinGroup, new Vec3(anchor.position.x, anchor.position.y + 46, 0), 'DUANG!', new Color(255, 210, 60, 255), 46, true);
+            }
+            // Escalating pentatonic harmonic chime chord across consecutive CHAIN combos!
+            const streakBoost = Math.pow(2, Math.min(6, this._chainComboStreak) / 12);
+            this._chainComboStreak++;
+            const pentatonic = [1.0, 1.122, 1.26, 1.498, 1.682, 2.0];
+            const pops = Math.min(5, poppedCount);
+            SoundManager.instance?.playCollisionCoin(pentatonic[0] * streakBoost);
             for (let k = 1; k < pops; k++) {
-                const pitch = Math.min(2.15, 1.15 + k * 0.18);
+                const pitch = pentatonic[k % pentatonic.length] * streakBoost;
                 this.scheduleOnce(() => {
                     if (this.isValid) SoundManager.instance?.playCollisionCoin(pitch);
-                }, k * 0.032);
+                }, k * 0.036);
             }
             Haptics.combo(Math.min(5, poppedCount));
             gl.hitEffectManager?.shakeCamera(0.11, new Vec2(0, 1), Math.min(14, 6 + poppedCount * 1.4));
         }
 
         cb.onComplete(poppedCount);
+    }
+
+    private static _duangClip: AudioClip | null = null;
+    private static _duangLoading = false;
+
+    /** Load (once) and play the Coin Strike "duang" stinger. */
+    private static _playDuang(pitch = 1): void {
+        const clip = MemeChainLink._duangClip;
+        if (clip) {
+            SoundManager.instance?.playClip(clip, pitch);
+            return;
+        }
+        if (MemeChainLink._duangLoading) return;
+        MemeChainLink._duangLoading = true;
+        resources.load('sounds/chain_duang', AudioClip, (err, c) => {
+            MemeChainLink._duangLoading = false;
+            if (err || !c) return;
+            MemeChainLink._duangClip = c;
+            SoundManager.instance?.playClip(c, pitch);
+        });
     }
 
     private _paletteColorFor(meta?: CoinLinkMeta): Color {
@@ -405,12 +451,22 @@ export class MemeChainLink extends Component {
             const id = nextId++;
             if (anchor && child === anchor) anchorId = id;
             nodeById.set(id, child);
+            const baseProfile = meta.profile;
+            const bm = this._boostMult;
+            const effectiveProfile = bm > 1.001
+                ? {
+                    ...baseProfile,
+                    radius: Math.round(baseProfile.radius * bm),
+                    halfW: Math.round(baseProfile.halfW * bm),
+                    halfH: Math.round(baseProfile.halfH * bm),
+                }
+                : baseProfile;
             list.push({
                 id,
                 x: child.position.x,
                 y: child.position.y,
                 matchKey,
-                profile: meta.profile,
+                profile: effectiveProfile,
             });
         }
         return { list, nodeById, anchorId };
@@ -503,12 +559,16 @@ export class MemeChainLink extends Component {
             }
         }
 
-        // 2. Pulsing ring around coins currently ready to shatter together
+        // 2. Minimal Candy Crush-style shape pip on each coin's rim + pulsing ring when linked
         for (const c of list) {
-            if (!linkedIds.has(c.id)) continue;
             const node = nodeById.get(c.id);
             const ut = node?.getComponent(UITransform);
             const r = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : (this._gl?.coinRadius ?? 24);
+
+            // Tiny iconic shape pip on bottom-right rim (○ circle / ▬ row / + cross / ◇ diamond)
+            this._drawShapePip(g, c.x + r * 0.72, c.y - r * 0.72, c.profile);
+
+            if (!linkedIds.has(c.id)) continue;
             const ringR = r + 5 + pulse * 3.0;
 
             g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, 165);
@@ -540,6 +600,43 @@ export class MemeChainLink extends Component {
             } else {
                 this._readyBadge.active = false;
             }
+        }
+    }
+
+    /** Draw a tiny iconic shape pip (○ / ▬ / + / ◇) on a coin's rim so players read clear patterns instantly. */
+    private _drawShapePip(g: Graphics, px: number, py: number, p: MemeLinkProfile): void {
+        // Warm cream badge backing + espresso ink rim
+        g.fillColor = new Color(250, 245, 230, 235);
+        g.circle(px, py, 8.5);
+        g.fill();
+        g.strokeColor = SKETCH_INK;
+        g.lineWidth = 1.6;
+        g.circle(px, py, 8.5);
+        g.stroke();
+
+        // Crisp color-coded shape glyph inside
+        g.strokeColor = new Color(p.accent.r, p.accent.g, p.accent.b, 255);
+        g.fillColor = new Color(p.accent.r, p.accent.g, p.accent.b, 255);
+        g.lineWidth = 2.0;
+        if (p.shape === 'circle') {
+            g.circle(px, py, 3.8);
+            g.stroke();
+        } else if (p.shape === 'rect') {
+            g.rect(px - 4.6, py - 2.0, 9.2, 4.0);
+            g.fill();
+        } else if (p.shape === 'cross') {
+            g.moveTo(px - 4.5, py);
+            g.lineTo(px + 4.5, py);
+            g.moveTo(px, py - 4.5);
+            g.lineTo(px, py + 4.5);
+            g.stroke();
+        } else {
+            g.moveTo(px, py + 4.8);
+            g.lineTo(px + 4.8, py);
+            g.lineTo(px, py - 4.8);
+            g.lineTo(px - 4.8, py);
+            g.close();
+            g.fill();
         }
     }
 

@@ -1,0 +1,483 @@
+import {
+    _decorator, Color, Component, Graphics, Label, Node, UIOpacity, UITransform, Widget,
+} from 'cc';
+import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_YELLOW } from './SketchDraw';
+import { HudSafeArea } from './HudSafeArea';
+import { Haptics } from './Haptics';
+import { UITweens } from './UITweens';
+import { LevelPovCamera, LevelPovMode } from './LevelPovCamera';
+import { MemeChainLink } from '../Meme/MemeChainLink';
+import { CampaignProgress } from '../Campaign/CampaignProgress';
+
+const { ccclass } = _decorator;
+
+/**
+ * Phone-friendly, sketchbook-styled Roblox TDS-inspired tactical HUD for Level Mode:
+ *  - Bottom-right **`BOOST +35%`** active ability button (1 charge/stage: expands your next
+ *    Chain Strike search shape by +35% for huge cluster clears!).
+ *  - Bottom-right **`CAM`** smooth POV toggle (`DYN` / `FOCUS` / `TOP`).
+ *  - Compact TDS-style **Mechanic Inspector Card** (bottom-center/left) that pops up when
+ *    tapping or hovering a special obstacle or meme coin to show its exact trait & clear shape.
+ *
+ * Uses the exact same `SketchDraw` crayon/paper visual language as the rest of the game.
+ */
+@ccclass('MechanicInteractHUD')
+export class MechanicInteractHUD extends Component {
+    private static _instance: MechanicInteractHUD | null = null;
+
+    private _camBtn: Node | null = null;
+    private _camLbl: Label | null = null;
+    private _scanBtn: Node | null = null;
+    private _scanLbl: Label | null = null;
+    private _scannerOn = false;
+    private _boostBtn: Node | null = null;
+    private _boostLbl: Label | null = null;
+    private _boostMeter = 0;
+    private readonly _boostNeed = 2;
+    private _boostActive = false;
+
+    private _inspectCard: Node | null = null;
+    private _shotsPill: Node | null = null;
+    private _shotsLbl: Label | null = null;
+    private _shotsUsed = 0;
+    private _shotsBudget = 0;
+    private _inspectTitle: Label | null = null;
+    private _inspectDesc: Label | null = null;
+    private _inspectHideTimer = 0;
+
+    public static get instance(): MechanicInteractHUD | null {
+        return MechanicInteractHUD._instance?.isValid ? MechanicInteractHUD._instance : null;
+    }
+
+    /** True when the Hitbox Scanner toggle is ON (or automatically when CAM: ZOOM is active in Level Mode). */
+    public static get scannerEnabled(): boolean {
+        const inst = MechanicInteractHUD.instance;
+        if (!inst?.node?.activeInHierarchy) return false;
+        return !!inst._scannerOn || (!inst._ladderMode && LevelPovCamera.instance?.mode === 'focus');
+    }
+
+    private _ladderMode = false;
+    private _scanWidget: Widget | null = null;
+
+    private static _ensure(uiCanvas: Node | null | undefined): MechanicInteractHUD | null {
+        if (!uiCanvas?.isValid) return null;
+        let host = uiCanvas.getChildByName('MechanicInteractHost');
+        if (!host) {
+            host = new Node('MechanicInteractHost');
+            host.layer = uiCanvas.layer;
+            uiCanvas.addChild(host);
+            host.addComponent(UITransform).setContentSize(1280, 720);
+            const w = host.addComponent(Widget);
+            w.isAlignTop = w.isAlignBottom = w.isAlignLeft = w.isAlignRight = true;
+            w.top = w.bottom = w.left = w.right = 0;
+            w.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+            w.updateAlignment();
+        }
+        host.active = true;
+        return host.getComponent(MechanicInteractHUD) ?? host.addComponent(MechanicInteractHUD);
+    }
+
+    /** Ensure attached to UICanvas and reset per-stage Boost charge. */
+    public static showForStage(uiCanvas: Node | null | undefined): MechanicInteractHUD | null {
+        const comp = MechanicInteractHUD._ensure(uiCanvas);
+        if (!comp) return null;
+        comp._setLadderMode(false);
+        comp.resetForStage();
+        return comp;
+    }
+
+    /** Ladder Mode: only the Hitbox Scanner toggle (no CAM / BOOST / shot budget). */
+    public static showForLadder(uiCanvas: Node | null | undefined): MechanicInteractHUD | null {
+        const comp = MechanicInteractHUD._ensure(uiCanvas);
+        if (!comp) return null;
+        comp._setLadderMode(true);
+        comp.hideInspector();
+        comp._refreshButtons();
+        return comp;
+    }
+
+    private _setLadderMode(on: boolean): void {
+        this._ladderMode = on;
+        if (this._camBtn?.isValid) this._camBtn.active = !on;
+        if (this._boostBtn?.isValid) this._boostBtn.active = !on;
+        if (on) {
+            this._boostActive = false;
+            MemeChainLink.instance?.setBoostMultiplier(1.0);
+            this.setShotBudget(0, 0);
+        }
+        if (this._scanWidget?.isValid) {
+            const inset = HudSafeArea.insets();
+            // Ladder: SCAN takes CAM's bottom-right slot; Level Mode: it sits above CAM.
+            this._scanWidget.bottom = (on ? 18 : 18 + 46 + 10) + inset.bottom;
+            this._scanWidget.updateAlignment();
+        }
+    }
+
+    public static hide(): void {
+        const inst = MechanicInteractHUD._instance;
+        if (inst?.isValid) inst.node.active = false;
+    }
+
+    /** Level Mode shot budget pill (`SHOTS used/budget`); hidden when budget is 0 (unlimited). */
+    public setShotBudget(used: number, budget: number): void {
+        this._shotsUsed = Math.max(0, used);
+        this._shotsBudget = Math.max(0, budget);
+        this._refreshShots();
+    }
+
+    private _refreshShots(): void {
+        if (!this._shotsPill?.isValid || !this._shotsLbl?.isValid) return;
+        const show = this._shotsBudget > 0;
+        this._shotsPill.active = show;
+        if (!show) return;
+        const left = Math.max(0, this._shotsBudget - this._shotsUsed);
+        this._shotsLbl.string = `SHOTS ${left}/${this._shotsBudget}`;
+        const g = this._shotsPill.getComponent(Graphics);
+        if (g) {
+            g.clear();
+            SketchDraw.box(g, -52, -23, 104, 46, left <= 1 ? new Color(240, 150, 140, 255) : SKETCH_PAPER, 934, {
+                paperBase: left > 1,
+                scribbleDensity: 8,
+                inkWidth: 2.4,
+                wobble: 2.0,
+            });
+        }
+        if (this._shotsUsed > 0) UITweens.punch(this._shotsPill, 1.08, 0.12);
+    }
+
+    /** Return buttons so global tap-to-rewind never triggers when tapping CAM, SCAN or BOOST. */
+    public get hudButtons(): Node[] {
+        const out: Node[] = [];
+        if (this._camBtn?.isValid) out.push(this._camBtn);
+        if (this._scanBtn?.isValid) out.push(this._scanBtn);
+        if (this._boostBtn?.isValid) out.push(this._boostBtn);
+        if (this._shotsPill?.isValid) out.push(this._shotsPill);
+        return out;
+    }
+
+    public resetForStage(): void {
+        // 12-Star Milestone Perk: start every stage with Boost 1/2 pre-charged!
+        this._boostMeter = CampaignProgress.getTotalStars(12) >= 12 ? 1 : 0;
+        this._boostActive = false;
+        MemeChainLink.instance?.setBoostMultiplier(1.0);
+        this._refreshButtons();
+        this.hideInspector();
+    }
+
+    /** Earn Boost charge through gameplay (clean 1-coin hit = +1, Chain Strike = +2). */
+    public addBoostCharge(amount = 1): void {
+        if (!this.node?.activeInHierarchy || this._boostActive) return;
+        const wasReady = this._boostMeter >= this._boostNeed;
+        this._boostMeter = Math.min(this._boostNeed, this._boostMeter + Math.max(0, amount));
+        this._refreshButtons();
+        if (!wasReady && this._boostMeter >= this._boostNeed && this._boostBtn?.isValid) {
+            UITweens.punch(this._boostBtn, 1.16, 0.16);
+            UITweens.sfx('clink', 1.35);
+            this.showInspector(
+                'BOOST +35% READY!',
+                'Earned! Tap BOOST +35% to widen your next Chain Strike.',
+                2.2,
+            );
+        }
+    }
+
+    /** Called when a shot launches so an active 1-shot Boost consumes cleanly after the shot settles. */
+    public onShotSettled(): void {
+        if (this._boostActive) {
+            this._boostActive = false;
+            MemeChainLink.instance?.setBoostMultiplier(1.0);
+            this._refreshButtons();
+        }
+    }
+
+    /** Show a crisp sketchbook TDS-style inspector card for any tapped coin or obstacle mechanic. */
+    public showInspector(title: string, desc: string, duration = 2.8): void {
+        if (!this._inspectCard?.isValid) this._buildInspector();
+        if (!this._inspectCard?.isValid) return;
+        if (this._inspectTitle) this._inspectTitle.string = title;
+        if (this._inspectDesc) this._inspectDesc.string = desc;
+        this._inspectCard.active = true;
+        this._inspectHideTimer = duration;
+        UITweens.punch(this._inspectCard, 1.05, 0.12);
+    }
+
+    public hideInspector(): void {
+        if (this._inspectCard?.isValid) this._inspectCard.active = false;
+        this._inspectHideTimer = 0;
+    }
+
+    protected onLoad(): void {
+        MechanicInteractHUD._instance = this;
+        this._buildButtons();
+        this._buildInspector();
+        this._refreshButtons();
+    }
+
+    protected onDestroy(): void {
+        if (MechanicInteractHUD._instance === this) MechanicInteractHUD._instance = null;
+    }
+
+    protected update(dt: number): void {
+        if (this._inspectHideTimer > 0) {
+            this._inspectHideTimer -= Math.min(dt, 0.1);
+            if (this._inspectHideTimer <= 0) this.hideInspector();
+        }
+    }
+
+    private _buildButtons(): void {
+        const inset = HudSafeArea.insets();
+
+        // 1. Bottom-right CAM POV toggle (phone thumb-friendly 94x46)
+        const cam = new Node('BtnLevelPov');
+        cam.layer = this.node.layer;
+        this.node.addChild(cam);
+        const cw = 94;
+        const ch = 46;
+        cam.addComponent(UITransform).setContentSize(cw, ch);
+        const cwgt = cam.addComponent(Widget);
+        cwgt.isAlignBottom = true;
+        cwgt.isAbsoluteBottom = true;
+        cwgt.bottom = 18 + inset.bottom;
+        cwgt.isAlignRight = true;
+        cwgt.isAbsoluteRight = true;
+        cwgt.right = 18 + inset.right;
+        cwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        cwgt.updateAlignment();
+        cam.angle = -1.8;
+        const cg = cam.addComponent(Graphics);
+        SketchDraw.box(cg, -cw / 2, -ch / 2, cw, ch, SKETCH_BLUE, 931, {
+            paperBase: false,
+            scribbleDensity: 8,
+            inkWidth: 2.4,
+            wobble: 2.0,
+        });
+        this._camLbl = this._makeLabel(cam, 0, 0, cw - 8, 15, SKETCH_INK);
+        cam.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            Haptics.tap();
+            UITweens.punch(cam, 1.1, 0.12);
+            const next = LevelPovCamera.instance?.cycleMode() ?? 'dynamic';
+            this._refreshButtons(next);
+            this.showInspector(
+                `CAMERA · ${next.toUpperCase()}`,
+                next === 'dynamic'
+                    ? 'Smoothly leans toward your aim & zooms into shots.'
+                    : next === 'focus'
+                        ? 'Closer tactical zoom + exact coin hitboxes & touch indicators!'
+                        : 'Classic steady overhead tabletop view.',
+                2.0,
+            );
+        }, this);
+        this._camBtn = cam;
+
+        // 1b. Hitbox Scanner ("School Ruler / X-Ray") toggle right above CAM
+        const scan = new Node('BtnHitboxScan');
+        scan.layer = this.node.layer;
+        this.node.addChild(scan);
+        const sw = 94;
+        const sh = 40;
+        scan.addComponent(UITransform).setContentSize(sw, sh);
+        const scwgt = scan.addComponent(Widget);
+        scwgt.isAlignBottom = true;
+        scwgt.isAbsoluteBottom = true;
+        scwgt.bottom = 18 + ch + 10 + inset.bottom;
+        scwgt.isAlignRight = true;
+        scwgt.isAbsoluteRight = true;
+        scwgt.right = 18 + inset.right;
+        scwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        scwgt.updateAlignment();
+        scan.angle = 1.4;
+        scan.addComponent(Graphics);
+        this._scanWidget = scwgt;
+        this._scanLbl = this._makeLabel(scan, 0, 0, sw - 8, 14, SKETCH_INK);
+        scan.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            this._scannerOn = !this._scannerOn;
+            Haptics.tap();
+            UITweens.punch(scan, 1.1, 0.12);
+            this._refreshButtons();
+            this.showInspector(
+                this._scannerOn ? 'HITBOX SCANNER · ON' : 'HITBOX SCANNER · OFF',
+                this._scannerOn
+                    ? 'Blueprint ruler active: exact colliders, touch dots & px clearance!'
+                    : (this._ladderMode
+                        ? 'Hidden. Tap SCAN anytime to inspect hitboxes and chain zones.'
+                        : 'Hidden. Switch to CAM: ZOOM or tap SCAN anytime to inspect hitboxes.'),
+                2.2,
+            );
+        }, this);
+        this._scanBtn = scan;
+
+        // 2. Bottom-right BOOST +35% active ability button (sits cleanly left of CAM)
+        const boost = new Node('BtnChainBoost');
+        boost.layer = this.node.layer;
+        this.node.addChild(boost);
+        const bw = 114;
+        const bh = 46;
+        boost.addComponent(UITransform).setContentSize(bw, bh);
+        const bwgt = boost.addComponent(Widget);
+        bwgt.isAlignBottom = true;
+        bwgt.isAbsoluteBottom = true;
+        bwgt.bottom = 18 + inset.bottom;
+        bwgt.isAlignRight = true;
+        bwgt.isAbsoluteRight = true;
+        bwgt.right = 18 + cw + 12 + inset.right;
+        bwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        bwgt.updateAlignment();
+        boost.angle = 1.6;
+        const bg = boost.addComponent(Graphics);
+        SketchDraw.box(bg, -bw / 2, -bh / 2, bw, bh, SKETCH_YELLOW, 932, {
+            paperBase: false,
+            scribbleDensity: 8,
+            inkWidth: 2.4,
+            wobble: 2.0,
+        });
+        this._boostLbl = this._makeLabel(boost, 0, 0, bw - 8, 15, SKETCH_INK);
+        boost.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            if (this._boostActive) return;
+            if (this._boostMeter < this._boostNeed) {
+                Haptics.tap();
+                UITweens.punch(boost, 0.94, 0.1);
+                this.showInspector(
+                    `BOOST LOCKED (${this._boostMeter}/${this._boostNeed})`,
+                    'Land 2 clean hits (or 1 Chain Strike!) to charge BOOST +35%.',
+                    2.4,
+                );
+                return;
+            }
+            this._boostMeter = 0;
+            this._boostActive = true;
+            MemeChainLink.instance?.setBoostMultiplier(1.35);
+            Haptics.combo(2);
+            UITweens.sfx('clink', 1.25);
+            UITweens.punch(boost, 1.15, 0.14);
+            this._refreshButtons();
+            this.showInspector(
+                'CHAIN BOOST ACTIVE!',
+                'Search shape expanded +35% for your next Chain Strike!',
+                2.4,
+            );
+        }, this);
+        this._boostBtn = boost;
+
+        // 3. Shot budget pill (left of BOOST); hidden when the board has no budget.
+        const shots = new Node('ShotBudgetPill');
+        shots.layer = this.node.layer;
+        this.node.addChild(shots);
+        shots.addComponent(UITransform).setContentSize(104, 46);
+        const swgt = shots.addComponent(Widget);
+        swgt.isAlignBottom = true;
+        swgt.isAbsoluteBottom = true;
+        swgt.bottom = 18 + inset.bottom;
+        swgt.isAlignRight = true;
+        swgt.isAbsoluteRight = true;
+        swgt.right = 18 + cw + 12 + bw + 12 + inset.right;
+        swgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        swgt.updateAlignment();
+        shots.angle = -1.2;
+        shots.addComponent(Graphics);
+        this._shotsLbl = this._makeLabel(shots, 0, 0, 96, 15, SKETCH_INK);
+        shots.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            this.showInspector(
+                'SHOT BUDGET',
+                'Clear the board within this many clean shots. Plan chains & banks!',
+                2.4,
+            );
+        }, this);
+        shots.active = false;
+        this._shotsPill = shots;
+        this._refreshShots();
+    }
+
+    private _buildInspector(): void {
+        const inset = HudSafeArea.insets();
+        const card = new Node('MechanicInspectCard');
+        card.layer = this.node.layer;
+        this.node.addChild(card);
+        const w = 290;
+        const h = 64;
+        card.addComponent(UITransform).setContentSize(w, h);
+        const wgt = card.addComponent(Widget);
+        wgt.isAlignBottom = true;
+        wgt.isAbsoluteBottom = true;
+        wgt.bottom = 18 + inset.bottom;
+        wgt.isAlignLeft = true;
+        wgt.isAbsoluteLeft = true;
+        wgt.left = 78 + inset.left; // sits right next to bottom-left "?" button
+        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        wgt.updateAlignment();
+        card.angle = -0.9;
+        const g = card.addComponent(Graphics);
+        SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_PAPER, 933, {
+            paperBase: true,
+            scribbleDensity: 15,
+            inkWidth: 2.4,
+            wobble: 2.0,
+        });
+        this._inspectTitle = this._makeLabel(card, 0, 14, w - 18, 14, SKETCH_INK);
+        this._inspectDesc = this._makeLabel(card, 0, -10, w - 18, 12, new Color(68, 58, 50, 240));
+        this._inspectDesc.enableWrapText = true;
+        this._inspectDesc.overflow = Label.Overflow.SHRINK;
+        card.active = false;
+        this._inspectCard = card;
+    }
+
+    private _refreshButtons(forcedMode?: LevelPovMode): void {
+        const mode = forcedMode ?? LevelPovCamera.instance?.mode ?? 'dynamic';
+        if (this._camLbl?.isValid) {
+            this._camLbl.string = mode === 'dynamic' ? 'CAM: DYN' : mode === 'focus' ? 'CAM: ZOOM' : 'CAM: TOP';
+        }
+        if (this._scanLbl?.isValid && this._scanBtn?.isValid) {
+            const on = this._scannerOn || (!this._ladderMode && mode === 'focus');
+            this._scanLbl.string = on ? 'SCAN: ON' : 'SCAN';
+            const sg = this._scanBtn.getComponent(Graphics);
+            if (sg) {
+                sg.clear();
+                SketchDraw.box(sg, -47, -20, 94, 40, on ? SKETCH_GREEN : SKETCH_PAPER, 935, {
+                    paperBase: !on,
+                    scribbleDensity: 8,
+                    inkWidth: 2.2,
+                    wobble: 1.8,
+                });
+            }
+        }
+        if (this._boostLbl?.isValid && this._boostBtn?.isValid) {
+            const ready = this._boostMeter >= this._boostNeed;
+            this._boostLbl.string = this._boostActive
+                ? 'BOOST ON!'
+                : ready
+                    ? 'BOOST +35%'
+                    : `BOOST ${this._boostMeter}/${this._boostNeed}`;
+            const op = this._boostBtn.getComponent(UIOpacity) ?? this._boostBtn.addComponent(UIOpacity);
+            op.opacity = this._boostActive || ready ? 255 : 150;
+            const g = this._boostBtn.getComponent(Graphics);
+            if (g) {
+                g.clear();
+                SketchDraw.box(g, -57, -23, 114, 46, this._boostActive ? SKETCH_GREEN : ready ? SKETCH_YELLOW : SKETCH_PAPER, 932, {
+                    paperBase: !this._boostActive && !ready,
+                    scribbleDensity: 8,
+                    inkWidth: 2.4,
+                    wobble: 2.0,
+                });
+            }
+        }
+    }
+
+    private _makeLabel(parent: Node, x: number, y: number, w: number, size: number, color: Color): Label {
+        const n = new Node('Lbl');
+        n.layer = parent.layer;
+        parent.addChild(n);
+        n.setPosition(x, y, 0);
+        n.addComponent(UITransform).setContentSize(w, size + 10);
+        const lbl = n.addComponent(Label);
+        lbl.fontSize = size;
+        lbl.lineHeight = size + 4;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        SketchDraw.styleLabel(lbl, true);
+        lbl.color = color;
+        return lbl;
+    }
+}

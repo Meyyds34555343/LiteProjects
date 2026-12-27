@@ -17,6 +17,8 @@ import { AndroidBack } from '../UI/AndroidBack';
 import { Haptics } from '../UI/Haptics';
 import { SketchDraw, SKETCH_BLUE, SKETCH_BROWN, SKETCH_GREEN, SKETCH_INK, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
 import { Color, Vec3 } from 'cc';
+import { CampaignProgress } from '../Campaign/CampaignProgress';
+import { LADDER_UNLOCK_STAGE } from '../Campaign/CampaignConfig';
 const { ccclass, property } = _decorator;
 
 @ccclass('MainScene')
@@ -41,6 +43,7 @@ export class MainScene extends Component {
 
     onLoad() {
         ScreenFit.install();
+        SketchDraw.preloadKidFont();
         director.getScene()?.getComponentInChildren(MemeRewardPopup)?.hideImmediately();
         // Always start on CoinDuel main with a clean mode; wipe leftover Scratch so Ladder/campaign stay clean.
         GameScene.mode = GameMode.Level;
@@ -118,6 +121,14 @@ export class MainScene extends Component {
         if (this.btnLadder?.node) {
             this.btnLadder.node.on(Button.EventType.CLICK, () => {
                 if (UITweens.isNavigating) return;
+                // Ladder unlocks after Level Mode Stage 6 so players arrive knowing every rule it uses.
+                if (!MainScene.isLadderUnlocked()) {
+                    UITweens.shakeX(this.btnLadder!.node, 10, 0.3);
+                    UITweens.sfx('thud');
+                    Haptics.tap();
+                    this._showLockedToast(I18n.t('ladder_locked_toast', { n: LADDER_UNLOCK_STAGE }));
+                    return;
+                }
                 UITweens.squashStretch(this.btnLadder!.node);
                 GameScene.mode = GameMode.Ladder;
                 LevelManager.clear();
@@ -140,11 +151,71 @@ export class MainScene extends Component {
         }
     }
 
+    /** True once Level Mode stage LADDER_UNLOCK_STAGE is cleared (or `?unlockLadder=1` for testing). */
+    public static isLadderUnlocked(): boolean {
+        try {
+            const q = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : null;
+            if (q?.get('unlockLadder') === '1') return true;
+        } catch { /* native */ }
+        return CampaignProgress.getStars(LADDER_UNLOCK_STAGE) > 0;
+    }
+
+    private _lockedToast: Node | null = null;
+
+    /** Small crayon paper note under the menu explaining how to unlock Ladder Mode. */
+    private _showLockedToast(text: string): void {
+        const host = this.btnLadder?.node?.parent ?? this.node;
+        if (!this._lockedToast?.isValid) {
+            const n = new Node('LadderLockedToast');
+            n.layer = host.layer;
+            host.addChild(n);
+            n.addComponent(UITransform).setContentSize(420, 54);
+            const g = n.addComponent(Graphics);
+            SketchDraw.box(g, -210, -27, 420, 54, SKETCH_YELLOW, 530, { paperBase: true, scribbleDensity: 10, inkWidth: 2.4, wobble: 2 });
+            const ln = new Node('Txt');
+            ln.layer = n.layer;
+            n.addChild(ln);
+            ln.addComponent(UITransform).setContentSize(400, 48);
+            const lbl = ln.addComponent(Label);
+            lbl.fontSize = 20;
+            lbl.lineHeight = 24;
+            lbl.overflow = Label.Overflow.SHRINK;
+            lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            lbl.verticalAlign = Label.VerticalAlign.CENTER;
+            SketchDraw.styleLabel(lbl, true);
+            this._lockedToast = n;
+        }
+        const toast = this._lockedToast;
+        const btn = this.btnLadder!.node;
+        toast.setPosition(btn.position.x, btn.position.y - 62, 0);
+        toast.setSiblingIndex(host.children.length - 1);
+        toast.getComponentInChildren(Label)!.string = text;
+        toast.active = true;
+        UITweens.punch(toast, 1.08, 0.14);
+        this.unschedule(this._hideLockedToast);
+        this.scheduleOnce(this._hideLockedToast, 2.6);
+    }
+
+    private _hideLockedToast = (): void => {
+        if (this._lockedToast?.isValid) this._lockedToast.active = false;
+    };
+
     /** Restyle Level Mode, Ladder Mode, and PvP buttons into uneven hand-drawn crayon buttons. */
     private _sketchifyMainButtons(): void {
         SketchDraw.sketchifyNode(this.btnLevels?.node, SKETCH_BLUE, 511, { tilt: -2.1 });
-        SketchDraw.sketchifyNode(this.btnLadder?.node, SKETCH_RED, 512, { tilt: 1.8 });
+        const ladderOpen = MainScene.isLadderUnlocked();
+        SketchDraw.sketchifyNode(this.btnLadder?.node, ladderOpen ? SKETCH_RED : new Color(190, 180, 170, 230), 512, { tilt: 1.8, paperBase: !ladderOpen });
+        if (!ladderOpen) {
+            this._applyLadderLockLabel();
+        }
         SketchDraw.sketchifyNode(this.btnPVP?.node, SKETCH_GREEN, 513, { tilt: -1.5 });
+    }
+
+    /** Prefix the Ladder button with a lock while it is still locked (idempotent; survives re-translation). */
+    private _applyLadderLockLabel(): void {
+        if (MainScene.isLadderUnlocked()) return;
+        const lbl = this.btnLadder?.node?.getComponentInChildren(Label);
+        if (lbl && lbl.string.indexOf('🔒') < 0) lbl.string = '🔒 ' + lbl.string;
     }
 
     start(){
@@ -252,7 +323,8 @@ export class MainScene extends Component {
         const walk = (node: Node) => {
             const label = node.getComponent(Label);
             if (label) {
-                const key = textMap[label.string];
+                const raw = label.string.replace(/^🔒\s*/, '');
+                const key = textMap[raw];
                 if (key) {
                     label.string = I18n.t(key);
                 }
@@ -262,6 +334,7 @@ export class MainScene extends Component {
             }
         };
         walk(scene);
+        this._applyLadderLockLabel();
     }
 
     private _onBack = (): boolean => {

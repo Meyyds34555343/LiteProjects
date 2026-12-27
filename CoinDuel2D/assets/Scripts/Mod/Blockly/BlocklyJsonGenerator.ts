@@ -307,6 +307,17 @@ export class BlocklyJsonGenerator {
                     behaviors: ['FlashStepBehavior'],
                     ...skinBits,
                 };
+            case 'heavy':
+            case 'pulse':
+            case 'ricochet': {
+                const id = kind === 'heavy' ? 'HeavyBehavior' : kind === 'pulse' ? 'PulseBehavior' : 'RicochetBehavior';
+                return {
+                    type: 'coin', class: cls, x, y, canshot: true, radius,
+                    behavior: id,
+                    behaviors: [id],
+                    ...skinBits,
+                };
+            }
             case 'bomb':
                 return { type: 'bomb', class: cls, x, y, radius, ...skinBits };
             case 'block':

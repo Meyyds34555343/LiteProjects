@@ -49,6 +49,14 @@ export interface LadderTier {
     maxShots: number;
     /** Optional bouncing color-push obstacle (off by default on low ranks; enable per tier). */
     dvd?: boolean;
+    /** Dragon fire lanes: deterministic gust strips that push rolling coins along the flame (0..2). */
+    fire: number;
+    /** Thunder clouds: every 2 shots lightning zaps a telegraphed zone and recolors the coins inside (0..1). */
+    thunder: number;
+    /** Coin archetypes learned in Level Mode (Heavy / Pulse / Ricochet) mixed into the board (0..4). */
+    specials: number;
+    /** Decorative kid-crayon disaster scenery behind the board (no gameplay): volcano, tornado, meteor, tsunami, storm, dragon. */
+    scenery: string[];
 }
 
 export interface LadderRewards {
@@ -77,10 +85,10 @@ export const DEFAULT_LADDER_CONTENT: LadderContentData = {
     schemaVersion: LADDER_SCHEMA_VERSION,
     revision: 'builtin',
     tiers: [
-        { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40, dvd: false },
-        { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40, dvd: false },
-        { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45, dvd: false },
-        { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50, dvd: false },
+        { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40, dvd: false, fire: 0, thunder: 0, specials: 0, scenery: [] },
+        { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40, dvd: false, fire: 0, thunder: 0, specials: 1, scenery: ['storm'] },
+        { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45, dvd: false, fire: 1, thunder: 0, specials: 2, scenery: ['volcano', 'tornado', 'dragon'] },
+        { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50, dvd: false, fire: 1, thunder: 1, specials: 2, scenery: ['volcano', 'meteor', 'tornado', 'tsunami', 'storm', 'dragon'] },
     ],
     memePool: ['1', '2', '5', '8'],
     rewards: { pullEveryNWins: 1, milestones: [3, 5, 10, 20] },
@@ -99,6 +107,9 @@ const LIMITS = {
     mud: [0, 4],
     passes: [0, 5],
     maxShots: [10, 200],
+    fire: [0, 2],
+    thunder: [0, 1],
+    specials: [0, 4],
     fromStreak: [0, 9999],
     pullEveryNWins: [0, 100],
 } as const;
@@ -107,6 +118,22 @@ const MAX_TIERS = 32;
 const MAX_NAME = 24;
 const MAX_STRING = 200;
 const MEME_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SCENERY_ID = /^[a-z_]{1,24}$/;
+const MAX_SCENERY = 6;
+
+/** Scenery list from an array or a comma/space separated string (Google Sheets cell). Unknown ids are kept but harmless. */
+function sceneryOf(v: unknown, fallback: string[]): string[] {
+    if (v === undefined || v === null) return fallback.slice();
+    const parts = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(/[\s,;|]+/) : null);
+    if (!parts) return fallback.slice();
+    const out: string[] = [];
+    for (const p of parts) {
+        const id = String(p ?? '').trim().toLowerCase();
+        if (SCENERY_ID.test(id) && out.indexOf(id) < 0) out.push(id);
+        if (out.length >= MAX_SCENERY) break;
+    }
+    return out;
+}
 
 function num(v: unknown, fallback: number, [lo, hi]: readonly [number, number], int = false): number {
     let n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
@@ -155,6 +182,10 @@ function tierOf(raw: unknown, base: LadderTier): LadderTier {
         passes: num(r.passes, base.passes, LIMITS.passes, true),
         maxShots: num(r.maxShots, base.maxShots, LIMITS.maxShots, true),
         dvd: bool(r.dvd, Boolean(base.dvd)),
+        fire: num(r.fire, base.fire ?? 0, LIMITS.fire, true),
+        thunder: num(r.thunder, base.thunder ?? 0, LIMITS.thunder, true),
+        specials: num(r.specials, base.specials ?? 0, LIMITS.specials, true),
+        scenery: sceneryOf(r.scenery, base.scenery ?? []),
     };
 }
 

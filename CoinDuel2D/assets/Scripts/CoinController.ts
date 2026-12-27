@@ -1,6 +1,7 @@
-import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, Game, game, Graphics } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, Game, game, Graphics, Tween, tween } from 'cc';
 import { GameLogic } from './GameLogic';
 import { SoundManager } from './SoundManager';
+import { LevelPovCamera } from './UI/LevelPovCamera';
 const { ccclass } = _decorator;
 
 /** memes.json 中单个硬币的外观配置 */
@@ -222,6 +223,9 @@ export class CoinController extends Component {
     private _clampedDragVec: Vec2 = new Vec2();
     /** 上一次拖拽距离（用于判断增加/减少音效） */
     private _lastDragDist: number = 0;
+    private _smoothDragX: number = 0;
+    private _smoothDragY: number = 0;
+    private _hasSmoothDrag: boolean = false;
     /** 当前拖拽方向音效状态：'increase' | 'decrease' | null */
     private _dragSoundDir: 'increase' | 'decrease' | null = null;
 
@@ -379,7 +383,7 @@ export class CoinController extends Component {
             pad = new Node('TouchHitPad');
             pad.layer = this.node.layer;
             this.node.addChild(pad);
-            pad.addComponent(UITransform).setContentSize(92, 92);
+            pad.addComponent(UITransform).setContentSize(104, 104);
         }
         pad.off(Node.EventType.TOUCH_START, this._onPadPointerDown, this);
         pad.on(Node.EventType.TOUCH_START, this._onPadPointerDown, this);
@@ -508,27 +512,81 @@ export class CoinController extends Component {
     /** Smoothly lifts the coin face & side in 2.5D height while dragging/charging, and drops it back on release. */
     private _updateDragLift(dt: number): void {
         const target = this._isDragging ? 6 : 0;
-        if (Math.abs(this._liftY - target) < 0.05 && target === 0 && this._liftY === 0) return;
-        const t = Math.min(1, dt * 18);
-        this._liftY += (target - this._liftY) * t;
-        if (Math.abs(this._liftY - target) < 0.05) this._liftY = target;
+        if (Math.abs(this._liftY - target) >= 0.05 || this._liftY !== target) {
+            const t = Math.min(1, dt * 18);
+            this._liftY += (target - this._liftY) * t;
+            if (Math.abs(this._liftY - target) < 0.05) this._liftY = target;
+        }
+        // Total visual lift = drag lift + mud-exit hop (physics body never moves).
+        const total = this._liftY + this._hop.h;
+        if (total === this._appliedLift) return;
+        this._appliedLift = total;
 
         const ut = this.node.getComponent(UITransform);
         const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
         const depth = Math.max(5, Math.round(r * 0.22));
 
         const sprNode = this.node.getChildByName('Sprite');
-        if (sprNode) sprNode.setPosition(0, this._liftY, 0);
-        if (this._glossNode?.isValid) this._glossNode.setPosition(0, this._liftY, 0);
-        if (this._sideNode?.isValid) this._sideNode.setPosition(0, this._liftY - depth, 0);
+        if (sprNode) sprNode.setPosition(0, total, 0);
+        if (this._glossNode?.isValid) this._glossNode.setPosition(0, total, 0);
+        if (this._sideNode?.isValid) this._sideNode.setPosition(0, total - depth, 0);
         const ring = this.node.getChildByName('ColorRing');
-        if (ring) ring.setPosition(0, this._liftY, 0);
+        if (ring) ring.setPosition(0, total, 0);
+        const mark = this.node.getChildByName('ArchetypeMark');
+        if (mark) mark.setPosition(0, total, 0);
         if (this._shadowNode?.isValid) {
             // As the coin lifts, its ground shadow shifts slightly further and grows subtly.
-            this._shadowNode.setPosition(4 + this._liftY * 0.45, -depth - 4 - this._liftY * 0.65, 0);
-            const sc = 1 + this._liftY * 0.015;
+            this._shadowNode.setPosition(4 + total * 0.45, -depth - 4 - total * 0.65, 0);
+            const sc = 1 + total * 0.015;
             this._shadowNode.setScale(sc, sc, 1);
         }
+    }
+
+    /** Mud-exit hop state (tweened) and the last lift actually applied to the visuals. */
+    private readonly _hop = { h: 0 };
+    private _appliedLift = 0;
+
+    /** Coin face + rim + rings: everything that should squash together (never the physics node itself). */
+    private _jellyNodes(): Node[] {
+        const out: Node[] = [];
+        for (const name of ['Sprite', 'CoinGloss', 'CoinSide', 'ColorRing', 'ArchetypeMark']) {
+            const n = this.node.getChildByName(name);
+            if (n?.isValid) out.push(n);
+        }
+        return out;
+    }
+
+    /**
+     * Smooth jelly wobble: squash along the impact axis, then a damped sine wobble back to rest
+     * (~0.45 s). Purely visual: only child visuals scale, the collider never changes size.
+     */
+    public jelly(strength: number, dirX = 1, dirY = 0): void {
+        const k = Math.max(0, Math.min(1, strength));
+        const a = 0.08 + 0.26 * k;
+        const alongX = Math.abs(dirX) >= Math.abs(dirY);
+        const sq = (v: number) => (alongX ? new Vec3(1 - v, 1 + v * 0.85, 1) : new Vec3(1 + v * 0.85, 1 - v, 1));
+        for (const n of this._jellyNodes()) {
+            Tween.stopAllByTarget(n);
+            n.setScale(1, 1, 1);
+            tween(n)
+                .to(0.05, { scale: sq(a) }, { easing: 'quadOut' })
+                .to(0.09, { scale: sq(-a * 0.62) }, { easing: 'sineInOut' })
+                .to(0.09, { scale: sq(a * 0.34) }, { easing: 'sineInOut' })
+                .to(0.1, { scale: sq(-a * 0.15) }, { easing: 'sineInOut' })
+                .to(0.12, { scale: new Vec3(1, 1, 1) }, { easing: 'sineOut' })
+                .start();
+        }
+    }
+
+    /** Little "pop out of the mud" hop: rises, drops with a soft bounce, lands with a jelly squash. */
+    public hop(height = 14, dur = 0.36): void {
+        Tween.stopAllByTarget(this._hop);
+        this._hop.h = 0;
+        tween(this._hop)
+            .to(dur * 0.42, { h: height }, { easing: 'quadOut' })
+            .to(dur * 0.58, { h: 0 }, { easing: 'bounceOut' })
+            .call(() => this.jelly(0.35, 0, 1))
+            .start();
     }
 
     /** Draws a sleek tapered streak behind fast-moving coins (zero allocations). */
@@ -584,6 +642,7 @@ export class CoinController extends Component {
     }
 
     onDestroy() {
+        Tween.stopAllByTarget(this._hop);
         game.off(Game.EVENT_HIDE, this._onAppHide, this);
         CoinController._live.delete(this);
         const pad = this.node.getChildByName('TouchHitPad');
@@ -593,6 +652,7 @@ export class CoinController extends Component {
             this._isDragging = false;
             CoinController._anyDragging = false;
             this._gameLogic?.clearAimLine();
+            LevelPovCamera.instance?.setAimLean(false);
         }
         this.node.off(Node.EventType.TOUCH_START, this._onPointerDown, this);
         this._unregisterGlobalEvents();
@@ -622,6 +682,7 @@ export class CoinController extends Component {
         this._hideDragArrow();
         this._clearTargetableAll();
         this._gameLogic?.clearAimLine();
+        LevelPovCamera.instance?.setAimLean(false);
         SoundManager.instance?.stopDragDirectionLoop();
 
         if (this._rigidBody) {
@@ -711,12 +772,10 @@ export class CoinController extends Component {
                 console.warn('[CoinController] allowedOperation=false while waiting — unlocking', this.node.name);
                 this._allowedOperation = true;
             } else {
-                console.log(
-                    '[CoinController] tap ignored, allowedOperation=false, waiting=',
-                    waiting,
-                    'hasNextShooter=',
-                    hasNextShooter,
-                );
+                // In Level Mode, tapping any non-YOU coin pops up its TDS-style Mechanic Inspector Card.
+                if (waiting && !gl?.ladder) {
+                    gl?.inspectCoin(this.node);
+                }
                 return;
             }
         }
@@ -761,6 +820,9 @@ export class CoinController extends Component {
         this._hideDragArrow();
 
         this._lastDragDist = 0;
+        this._hasSmoothDrag = false;
+        this._smoothDragX = 0;
+        this._smoothDragY = 0;
         this._dragSoundDir = null;
         this._isDragging = true;
         // 重置空闲计时器
@@ -892,11 +954,20 @@ export class CoinController extends Component {
     }
 
     /**
-     * 拖曳向量就是手指拉離的距離。
-     * 發射和瞄準線都往反方向，所以拉出桌邊不該把力道截短。
+     * Forgiving Prune-style touch smoothing: gently filters finger/mouse micro-jitter
+     * while staying crisp and responsive on fast flicks.
      */
     private _calcClampedDrag(rawDx: number, rawDy: number): Vec2 {
-        return new Vec2(rawDx, rawDy);
+        if (!this._hasSmoothDrag) {
+            this._smoothDragX = rawDx;
+            this._smoothDragY = rawDy;
+            this._hasSmoothDrag = true;
+        } else {
+            const alpha = 0.45;
+            this._smoothDragX += (rawDx - this._smoothDragX) * alpha;
+            this._smoothDragY += (rawDy - this._smoothDragY) * alpha;
+        }
+        return new Vec2(this._smoothDragX, this._smoothDragY);
     }
 
     /** 创建或获取拖拽箭头 Sprite */
@@ -964,6 +1035,7 @@ export class CoinController extends Component {
         this._updateDragArrow(this._clampedDragVec.x, this._clampedDragVec.y);
         // 瞄准线：发射方向与拖拽方向相反（使用限位后的向量，与发射力量一致）
         this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y, this.node);
+        this._updateAimPov(-this._clampedDragVec.x, -this._clampedDragVec.y);
     }
 
     /** 绘制拖拽引导线（经墙面限位后更新箭头） */
@@ -975,6 +1047,17 @@ export class CoinController extends Component {
         this._updateDragArrow(this._clampedDragVec.x, this._clampedDragVec.y);
         // 瞄准线：发射方向与拖拽方向相反（使用限位后的向量，与发射力量一致）
         this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y, this.node);
+        this._updateAimPov(-this._clampedDragVec.x, -this._clampedDragVec.y);
+    }
+
+    private _updateAimPov(aimX: number, aimY: number): void {
+        if (this._gameLogic?.ladder) return;
+        const len = Math.hypot(aimX, aimY);
+        if (len < 8) {
+            LevelPovCamera.instance?.setAimLean(false);
+            return;
+        }
+        LevelPovCamera.instance?.setAimLean(true, aimX / len, aimY / len, Math.min(1, len / 180));
     }
 
     private _onPointerUp(_event: EventTouch): void {
@@ -994,6 +1077,7 @@ export class CoinController extends Component {
             this._hideDragArrow();
             this._clearTargetableAll();
             this._gameLogic?.clearAimLine();
+            LevelPovCamera.instance?.setAimLean(false);
             SoundManager.instance?.stopDragDirectionLoop();
             if (this._rigidBody) {
                 this._rigidBody.type = ERigidBody2DType.Dynamic;
@@ -1008,6 +1092,7 @@ export class CoinController extends Component {
         this._hideDragArrow();
         this._clearTargetableAll();
         this._gameLogic?.clearAimLine();
+        LevelPovCamera.instance?.setAimLean(false);
         SoundManager.instance?.stopDragDirectionLoop();
         SoundManager.instance?.playDragRelease();
 
@@ -1016,6 +1101,10 @@ export class CoinController extends Component {
         // 还原物理属性
         this._rigidBody.type = ERigidBody2DType.Dynamic;
         this._rigidBody.gravityScale = 1;
+
+        // Crisp elastic launch jelly on the whole coin face (squash along the flick direction)
+        const pwr = Math.min(1, dist / 160);
+        this.jelly(0.25 + pwr * 0.45, dx, dy);
 
         // 反方向发射 - 速度与拖拽距离成正比（系数从 GameLogic 读取）
         const factor = this._gameLogic?.velocityFactor ?? 5;

@@ -1,0 +1,134 @@
+{
+  "ver": "1.0.27",
+  "importer": "image",
+  "imported": true,
+  "uuid": "cadb3602-7012-4f39-9249-6464414cb71c",
+  "files": [
+    ".json",
+    ".png"
+  ],
+  "subMetas": {
+    "6c48a": {
+      "importer": "texture",
+      "uuid": "cadb3602-7012-4f39-9249-6464414cb71c@6c48a",
+      "displayName": "kid_thunder_cloud",
+      "id": "6c48a",
+      "name": "texture",
+      "userData": {
+        "wrapModeS": "clamp-to-edge",
+        "wrapModeT": "clamp-to-edge",
+        "imageUuidOrDatabaseUri": "cadb3602-7012-4f39-9249-6464414cb71c",
+        "isUuid": true,
+        "visible": false,
+        "minfilter": "linear",
+        "magfilter": "linear",
+        "mipfilter": "none",
+        "anisotropy": 0
+      },
+      "ver": "1.0.22",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "f9941": {
+      "importer": "sprite-frame",
+      "uuid": "cadb3602-7012-4f39-9249-6464414cb71c@f9941",
+      "displayName": "kid_thunder_cloud",
+      "id": "f9941",
+      "name": "spriteFrame",
+      "userData": {
+        "trimThreshold": 1,
+        "rotated": false,
+        "offsetX": -0.5,
+        "offsetY": -0.5,
+        "trimX": 5,
+        "trimY": 6,
+        "width": 282,
+        "height": 284,
+        "rawWidth": 293,
+        "rawHeight": 295,
+        "borderTop": 0,
+        "borderBottom": 0,
+        "borderLeft": 0,
+        "borderRight": 0,
+        "packable": true,
+        "pixelsToUnit": 100,
+        "pivotX": 0.5,
+        "pivotY": 0.5,
+        "meshType": 0,
+        "vertices": {
+          "rawPosition": [
+            -141,
+            -142,
+            0,
+            141,
+            -142,
+            0,
+            -141,
+            142,
+            0,
+            141,
+            142,
+            0
+          ],
+          "indexes": [
+            0,
+            1,
+            2,
+            2,
+            1,
+            3
+          ],
+          "uv": [
+            5,
+            289,
+            287,
+            289,
+            5,
+            5,
+            287,
+            5
+          ],
+          "nuv": [
+            0.017064846416382253,
+            0.01694915254237288,
+            0.9795221843003413,
+            0.01694915254237288,
+            0.017064846416382253,
+            0.9796610169491525,
+            0.9795221843003413,
+            0.9796610169491525
+          ],
+          "minPos": [
+            -141,
+            -142,
+            0
+          ],
+          "maxPos": [
+            141,
+            142,
+            0
+          ]
+        },
+        "isUuid": true,
+        "imageUuidOrDatabaseUri": "cadb3602-7012-4f39-9249-6464414cb71c@6c48a",
+        "atlasUuid": "",
+        "trimType": "auto"
+      },
+      "ver": "1.0.12",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "type": "sprite-frame",
+    "fixAlphaTransparencyArtifacts": false,
+    "hasAlpha": true,
+    "redirect": "cadb3602-7012-4f39-9249-6464414cb71c@6c48a"
+  }
+}

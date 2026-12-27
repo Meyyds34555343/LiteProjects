@@ -157,7 +157,22 @@
     #memeBar input.n8n-url { min-width: 260px; flex: 1; }
     #memeBar .git-hint { font-size: 0.72rem; color: var(--muted); line-height: 1.4; }
     #memeBar a { color: var(--accent); }
-  </style>
+  
+    #ladderBar, #helpBar { margin: 0 12px 8px; border: 1px solid var(--line); border-radius: 10px; background: #141a23; padding: 6px 12px; }
+    #ladderBar summary, #helpBar summary { cursor: pointer; font-weight: 700; padding: 4px 0; list-style: none; }
+    #ladderBar summary::-webkit-details-marker, #helpBar summary::-webkit-details-marker { display: none; }
+    #ladderBar .lt-wrap { overflow-x: auto; margin-top: 6px; }
+    #ladderBar table { border-collapse: collapse; font-size: 0.8rem; min-width: 900px; }
+    #ladderBar th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; white-space: nowrap; }
+    #ladderBar td { padding: 3px 4px; }
+    #ladderBar input[type=number], #ladderBar input[type=text] { width: 64px; background: #0f131a; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 4px 6px; font: inherit; }
+    #ladderBar input.lt-name { width: 90px; }
+    #ladderBar input.lt-scenery { width: 230px; }
+    #ladderBar .lt-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
+    #ladderBar .git-hint, #helpBar .git-hint { font-size: 0.74rem; color: var(--muted); line-height: 1.5; }
+    #helpBar ol { margin: 6px 0 4px 18px; font-size: 0.82rem; line-height: 1.6; }
+    #helpBar code { background: #0f131a; padding: 1px 5px; border-radius: 4px; }
+</style>
 </head>
 <body>
   <header>
@@ -184,6 +199,7 @@
       <button id="btnClear">Clear</button>
       <button id="btnGitToggle" title="GitHub version control" class="primary">Git</button>
       <button id="btnMemeToggle" title="n8n meme pipeline" class="primary">Meme</button>
+      <button id="btnLadderToggle" title="Ladder difficulty tiers" class="primary">🏆 Ladder</button>
       <a href="./art-checker.html" style="display:inline-flex;align-items:center;gap:5px;
          padding:6px 12px;border-radius:7px;background:#2e6b4f;color:#dff5e8;
          font-size:0.82rem;font-weight:600;text-decoration:none;border:1px solid #3d8a66;"
@@ -247,6 +263,9 @@
         <option value="MudBehavior">MudBehavior</option>
         <option value="MagnetBehavior">MagnetBehavior</option>
         <option value="BlockerBehavior">BlockerBehavior</option>
+        <option value="HeavyBehavior">HeavyBehavior</option>
+        <option value="PulseBehavior">PulseBehavior</option>
+        <option value="RicochetBehavior">RicochetBehavior</option>
       </select>
       <input id="memeFile" type="file" accept="image/png,image/jpeg,image/webp" title="Meme image" />
       <button type="button" class="ok" id="btnAddMemeN8n">Add Meme → n8n</button>
@@ -258,6 +277,37 @@
       For n8n: Publish ON, paste full Production URL containing <code>/webhook/</code>, Repo Config <code>githubToken</code> set. jsDelivr lag ~1–5 min.
     </p>
   </details>
+
+  <details id="helpBar">
+    <summary>📘 怎么用 How to use — 5 steps</summary>
+    <ol>
+      <li><b>Load a level</b>: type a number and press <b>Load Level #</b> (Stage 6 = the “Set It Up” lesson).</li>
+      <li><b>Place things</b>: in <b>🟢 Level</b> drag a <code>place</code> block and pick a type — striker, target, <b>heavy / pulse / ricochet</b>, bomb, block (bush), mud. Use <code>slide tile</code> for arrow lanes and <code>level shot budget</code> to limit shots.</li>
+      <li><b>Test</b>: drag the yellow striker in the preview on the right to try a shot.</li>
+      <li><b>Save</b>: open <b>💾 保存到遊戲</b> and press <b>保存並立即玩</b>. The game picks it up after a refresh, no rebuild needed.</li>
+      <li><b>Ladder difficulty</b>: open <b>🏆 Ladder Tiers</b> below. Each row is one rank: coins, walls, mud, <b>🔥 dragon fire</b>, <b>⚡ thunder</b>, <b>⭐ special coins</b>. Then <b>Save Ladder → Git</b>.</li>
+    </ol>
+    <p class="git-hint">Saving needs the GitHub token (or n8n webhook) in the 💾 panel's ⚙ settings. Everything only lives in your browser until you press Save.</p>
+  </details>
+  <details id="ladderBar">
+    <summary>🏆 Ladder Tiers — 天梯难度 (fire 🔥 / thunder ⚡ / specials ⭐)</summary>
+    <div class="lt-row">
+      <button type="button" id="btnLadderLoad" class="primary">Load from game</button>
+      <button type="button" id="btnLadderAdd">+ Add rank</button>
+      <button type="button" id="btnLadderRemove">− Remove last</button>
+      <button type="button" id="btnLadderCopy">Copy JSON</button>
+      <button type="button" id="btnLadderSave" class="ok">💾 Save Ladder → Git</button>
+      <span id="ladderState" class="git-hint"></span>
+    </div>
+    <div class="lt-wrap"><table id="ladderTable"></table></div>
+    <p class="git-hint">
+      A rank is used once the player's win streak reaches <b>From streak</b>. 🔥 <b>Fire</b> = dragon gust lanes (0–2) that push rolling coins.
+      ⚡ <b>Thunder</b> (0/1) = every 2 shots lightning zaps a marked zone and changes coin colours. ⭐ <b>Specials</b> (0–4) = Heavy / Ricochet / Pulse coins from Level Mode.
+      🌋 <b>Scenery</b> = background disaster drawings only (volcano, tornado, meteor, tsunami, storm, dragon), no effect on play.
+      Values outside the allowed range are clamped by the game, so nothing can break.
+    </p>
+  </details>
+
   <div id="main">
     <div id="workspace"></div>
     <aside id="previewPane">
@@ -386,7 +436,7 @@
       { type: 'config_physics', message0: 'physics friction %1 restitution %2 time-reverse %3 aim %4', args0: [{ type: 'field_number', name: 'FRICTION', value: 0.35, min: 0, max: 1 }, { type: 'field_number', name: 'RESTITUTION', value: 1, min: 0, max: 2 }, { type: 'field_dropdown', name: 'TIME_REVERSE', options: [['ON','true'],['OFF','false']] }, { type: 'field_number', name: 'AIM', value: 1, min: 0.1, max: 3 }], colour: H.rules },
       { type: 'level_setup', message0: 'level id %1 size %2 x %3 wall %4', args0: [{ type: 'field_number', name: 'ID', value: 1, min: 1 }, { type: 'field_number', name: 'WIDTH', value: 800, min: 200 }, { type: 'field_number', name: 'HEIGHT', value: 600, min: 200 }, { type: 'field_number', name: 'WALL', value: 64, min: 8 }], colour: H.level },
       { type: 'level_place', message0: 'place %1 at x %2 y %3 r %4 class %5 skin %6 url %7 meme %8 mudμ %9', args0: [
-        { type: 'field_dropdown', name: 'KIND', options: [['出手币 striker','striker'],['目标币 target','target'],['击退 knockback','knockback'],['冰冻 freeze','freeze'],['闪身 flash','flash'],['炸弹 bomb','bomb'],['障碍 block','block'],['泥地 mud','mud']] },
+        { type: 'field_dropdown', name: 'KIND', options: [['出手币 striker','striker'],['目标币 target','target'],['击退 knockback','knockback'],['冰冻 freeze','freeze'],['闪身 flash','flash'],['炸弹 bomb','bomb'],['障碍 block','block'],['泥地 mud','mud'],['重币 heavy','heavy'],['脉冲 pulse','pulse'],['弹墙 ricochet','ricochet']] },
         { type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 },
         { type: 'field_number', name: 'RADIUS', value: 32, min: 8 }, { type: 'field_number', name: 'CLASS', value: 1, min: 1, max: 20 },
         { type: 'field_dropdown', name: 'SKIN', options: [['(none)',''],['gold','gold'],['silver','silver'],['copper','copper'],['ice','ice'],['coin_1','coin_1'],['coin_2','coin_2']] },
@@ -394,12 +444,14 @@
         { type: 'field_number', name: 'FRICTION', value: 0.5, min: 0, max: 1 }
       ], colour: H.level },
       { type: 'level_table_skin', message0: 'level table felt %1 wall %2', args0: [{ type: 'field_dropdown', name: 'FELT', options: [['(default)',''],['table_1','table_1'],['board','board'],['board1','board1'],['board2','board2'],['bg1','bg1']] }, { type: 'field_dropdown', name: 'WALL', options: [['(default)',''],['wall_1','wall_1'],['table_wall','table_wall']] }], colour: H.level },
+      { type: 'level_shot_budget', message0: 'level shot budget %1 (0 = unlimited)', args0: [{ type: 'field_number', name: 'SHOTS', value: 3, min: 0, max: 99 }], colour: H.level },
+      { type: 'level_slide', message0: 'slide tile x %1 y %2 w %3 h %4 angle %5 push %6', args0: [{ type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 }, { type: 'field_number', name: 'W', value: 160, min: 40 }, { type: 'field_number', name: 'H', value: 90, min: 30 }, { type: 'field_number', name: 'ANGLE', value: 0, min: -360, max: 360 }, { type: 'field_number', name: 'ACCEL', value: 28, min: 0, max: 80 }], colour: H.level },
     ];
 
     const TOOLBOX = {
       kind: 'categoryToolbox',
       contents: [
-        { kind: 'category', name: '🟢 Level', colour: String(H.level), contents: ['level_setup','level_place','level_table_skin'].map((t) => ({ kind: 'block', type: t })) },
+        { kind: 'category', name: '🟢 Level', colour: String(H.level), contents: ['level_setup','level_place','level_table_skin','level_shot_budget','level_slide'].map((t) => ({ kind: 'block', type: t })) },
         { kind: 'category', name: '🟡 Events', colour: String(H.event), contents: ['when_game_start','when_coin_hit','when_cushion_bounce','when_power_charged','when_foul_triggered','when_timer_tick','when_shot_fired'].map((t) => ({ kind: 'block', type: t })) },
         { kind: 'category', name: '🔵 Conditions', colour: String(H.condition), contents: ['if_velocity_gt','if_coin_tag','if_probability','if_coins_left_lt','if_var_gt'].map((t) => ({ kind: 'block', type: t })) },
         { kind: 'category', name: '🟣 Actions', colour: String(H.action), contents: ['apply_impulse','explode_radius','swap_positions','set_coin_position','change_friction','trigger_time_reverse','set_variable','change_variable','tag_coin','declare_win','declare_lose'].map((t) => ({ kind: 'block', type: t })) },
@@ -462,6 +514,9 @@
       if (kind === 'knockback') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: false, radius: radius, behavior: 'KnockbackBehavior', behaviors: ['KnockbackBehavior'] }, skinBits);
       if (kind === 'freeze') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: false, radius: radius, behavior: 'FreezeBehavior', behaviors: ['FreezeBehavior'] }, skinBits);
       if (kind === 'flash') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: false, radius: radius, behavior: 'FlashStepBehavior', behaviors: ['FlashStepBehavior'] }, skinBits);
+      if (kind === 'heavy') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: true, radius: radius, behavior: 'HeavyBehavior', behaviors: ['HeavyBehavior'] }, skinBits);
+      if (kind === 'pulse') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: true, radius: radius, behavior: 'PulseBehavior', behaviors: ['PulseBehavior'] }, skinBits);
+      if (kind === 'ricochet') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: true, radius: radius, behavior: 'RicochetBehavior', behaviors: ['RicochetBehavior'] }, skinBits);
       if (kind === 'bomb') return Object.assign({ type: 'bomb', class: cls, x: x, y: y, radius: radius }, skinBits);
       if (kind === 'block') return { type: 'block', x: x, y: y, shape: 'circle', radius: radius };
       if (kind === 'mud') return { type: 'mud', x: x, y: y, shape: 'circle', radius: radius, friction: extra.friction != null ? extra.friction : 0.5 };
@@ -503,7 +558,7 @@
       let physics = { tableFriction: 0.35, restitutionScale: 1, enableTimeReversePenalty: true, aimPowerScale: 1 };
       const varNames = new Set(['KarmaPoints', 'ExplosionPower']);
       const defaultId = (editTarget.id != null) ? editTarget.id : 1;
-      const levelDraft = { id: defaultId, width: 800, height: 600, wall: 64, coins: [], felt: '', wallSkin: '' };
+      const levelDraft = { id: defaultId, width: 800, height: 600, wall: 64, coins: [], felt: '', wallSkin: '', shots: 0 };
       let hasLevel = false;
 
       for (const top of tops) {
@@ -535,6 +590,18 @@
           } else if (top.type === 'level_table_skin') {
             levelDraft.felt = String(top.getFieldValue('FELT') || 'table_1');
             levelDraft.wallSkin = String(top.getFieldValue('WALL') || 'wall_1');
+          } else if (top.type === 'level_shot_budget') {
+            levelDraft.shots = Math.max(0, Math.min(99, Math.floor(Number(top.getFieldValue('SHOTS') || 0))));
+          } else if (top.type === 'level_slide') {
+            levelDraft.coins.push({
+              type: 'slide',
+              x: Number(top.getFieldValue('X') || 0),
+              y: Number(top.getFieldValue('Y') || 0),
+              width: Number(top.getFieldValue('W') || 160),
+              height: Number(top.getFieldValue('H') || 90),
+              angle: Number(top.getFieldValue('ANGLE') || 0),
+              accel: Number(top.getFieldValue('ACCEL') || 28)
+            });
           } else if (top.type === 'level_place') {
             levelDraft.coins.push(placeToItem(
               String(top.getFieldValue('KIND') || 'target'),
@@ -621,6 +688,7 @@
           wall: { thickness: levelDraft.wall },
           coins: levelDraft.coins,
         };
+        if (levelDraft.shots > 0) mod.level.shots = levelDraft.shots;
         if (levelDraft.felt || levelDraft.wallSkin) {
           mod.level.table = {};
           if (levelDraft.felt) mod.level.table.felt = levelDraft.felt;
@@ -723,7 +791,7 @@
         return {
           x: c.x, y: c.y, vx: 0, vy: 0,
           r: 32, kind: c.kind || 'target', label: c.label || '',
-          memeId: c.memeId, canshot: c.kind === 'striker'
+          memeId: c.memeId, canshot: c.kind === 'striker' || !!c.canshot
         };
       });
       simDragging = false; simDragFrom = null; simDragTo = null;
@@ -775,10 +843,11 @@
         const rr = 14;
         const minX = -hw + wall + rr, maxX = hw - wall - rr;
         const minY = -hh + wall + rr, maxY = hh - wall - rr;
-        if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * rest; }
-        if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * rest; }
-        if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * rest; }
-        if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * rest; }
+        const wr = b.kind === 'ricochet' ? Math.min(1.4, rest * 1.12) : rest;
+        if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * wr; }
+        if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * wr; }
+        if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * wr; }
+        if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * wr; }
       }
       for (let i = 0; i < simBodies.length; i++) {
         for (let j = i + 1; j < simBodies.length; j++) {
@@ -820,9 +889,10 @@
       if (mod && mod.level && mod.level.coins) {
         for (const item of mod.level.coins) {
           const type = item.type || 'coin';
+          if (type === 'slide') continue; // drawn separately as a tile
           let label = type, kind = type;
           if (type === 'coin') {
-            if (item.canshot !== false) { label = 'striker'; kind = 'striker'; }
+            if (item.canshot !== false && !((item.behaviors || [])[0])) { label = 'striker'; kind = 'striker'; }
             else if ((item.behaviors || [])[0]) { label = String(item.behaviors[0]).replace('Behavior',''); kind = label.toLowerCase(); }
             else { label = 'target'; kind = 'target'; }
           }
@@ -832,6 +902,7 @@
             label: label,
             kind: kind,
             memeId: item.memeId ? String(item.memeId) : undefined,
+            canshot: type === 'coin' && item.canshot !== false,
             // carry the radius so the preview draws at the right size
             radius: Number(item.radius) || 32,
           });
@@ -920,6 +991,16 @@
         ctx.beginPath(); ctx.moveTo(imp.x, -imp.y);
         ctx.lineTo(imp.x + Math.cos(ang) * len, -imp.y + Math.sin(ang) * len); ctx.stroke();
       }
+      for (const it of ((liveMod && liveMod.level && liveMod.level.coins) || [])) {
+        if (!it || it.type !== 'slide') continue;
+        const sw = +it.width || 160, sh = +it.height || 90, ang = (+it.angle || 0) * Math.PI / 180;
+        ctx.save(); ctx.translate(+it.x || 0, -(+it.y || 0)); ctx.rotate(-ang);
+        ctx.fillStyle = 'rgba(120,178,214,0.45)'; roundRect(ctx, -sw / 2, -sh / 2, sw, sh, 10); ctx.fill();
+        ctx.strokeStyle = '#2c68a0'; ctx.lineWidth = 3;
+        const nCh = Math.max(1, Math.floor(sw / 46));
+        for (let i = 0; i < nCh; i++) { const chx = -sw / 2 + (sw / nCh) * (i + 0.5); ctx.beginPath(); ctx.moveTo(chx - 8, -12); ctx.lineTo(chx + 8, 0); ctx.lineTo(chx - 8, 12); ctx.stroke(); }
+        ctx.restore();
+      }
       const bodies = simBodies.length ? simBodies : markers.coins.map(function (c) {
         return { x: c.x, y: c.y, kind: c.kind, label: c.label, memeId: c.memeId };
       });
@@ -934,7 +1015,7 @@
         } else {
           ctx.beginPath(); ctx.arc(c.x, -c.y, r, 0, Math.PI * 2);
           ctx.fillStyle = (c.kind === 'striker' || c.label === 'striker') ? '#ffe082'
-            : c.kind === 'freeze' ? '#81d4fa' : c.kind === 'flash' ? '#aed581' : c.kind === 'bomb' ? '#ef5350' : '#eceff1';
+            : c.kind === 'freeze' ? '#81d4fa' : c.kind === 'flash' ? '#aed581' : c.kind === 'bomb' ? '#ef5350' : c.kind === 'heavy' ? '#90a4ae' : c.kind === 'pulse' ? '#ce93d8' : c.kind === 'ricochet' ? '#ffb74d' : '#eceff1';
           ctx.fill();
           ctx.strokeStyle = '#263238'; ctx.lineWidth = 2; ctx.stroke();
         }
@@ -1320,7 +1401,26 @@
           if (mod.level.table.wall) ts.setFieldValue(mod.level.table.wall, 'WALL');
           y += 50;
         }
+        if (Number(mod.level.shots) > 0) {
+          var sb = workspace.newBlock('level_shot_budget');
+          sb.initSvg(); sb.render(); sb.moveBy(x, y);
+          sb.setFieldValue(Number(mod.level.shots), 'SHOTS');
+          y += 50;
+        }
         (mod.level.coins || []).forEach(function (c) {
+          if (c && c.type === 'slide') {
+            var sl = workspace.newBlock('level_slide');
+            sl.initSvg(); sl.render(); sl.moveBy(x, y);
+            sl.setFieldValue(c.x || 0, 'X');
+            sl.setFieldValue(c.y || 0, 'Y');
+            sl.setFieldValue(c.width || 160, 'W');
+            sl.setFieldValue(c.height || 90, 'H');
+            sl.setFieldValue(c.angle || 0, 'ANGLE');
+            sl.setFieldValue(c.accel != null ? c.accel : 28, 'ACCEL');
+            y += 56;
+            if (y > 480) { y = 40; x += 520; }
+            return;
+          }
           var kind = 'target';
           if (c.type === 'bomb') kind = 'bomb';
           else if (c.type === 'block') kind = 'block';
@@ -1329,6 +1429,9 @@
           else if (c.behaviors && String(c.behaviors[0]).indexOf('Knock') >= 0) kind = 'knockback';
           else if (c.behaviors && String(c.behaviors[0]).indexOf('Freeze') >= 0) kind = 'freeze';
           else if (c.behaviors && String(c.behaviors[0]).indexOf('Flash') >= 0) kind = 'flash';
+          else if (c.behaviors && String(c.behaviors[0]).indexOf('Heavy') >= 0) kind = 'heavy';
+          else if (c.behaviors && String(c.behaviors[0]).indexOf('Pulse') >= 0) kind = 'pulse';
+          else if (c.behaviors && String(c.behaviors[0]).indexOf('Ricochet') >= 0) kind = 'ricochet';
           var b = workspace.newBlock('level_place');
           b.initSvg(); b.render(); b.moveBy(x, y);
           b.setFieldValue(kind, 'KIND');
@@ -2349,6 +2452,150 @@
         }
       }
     };
+  
+    /* ── 🏆 Ladder Tiers editor (cdn/ladder.json) ── */
+    (function wireLadderEditor() {
+      const table = document.getElementById('ladderTable');
+      if (!table) return;
+      const stateEl = document.getElementById('ladderState');
+      const COLS = [
+        ['fromStreak', 'From streak', 'number', 'Win streak where this rank starts'],
+        ['name', 'Name', 'text', 'Rank name shown in the HUD'],
+        ['aiAccuracy', 'AI aim 0–1', 'number', '1 = perfect aim'],
+        ['aiDelay', 'AI think s', 'number', 'Seconds before the AI shoots'],
+        ['turnSeconds', 'Turn s', 'number', 'Seconds per turn'],
+        ['coins', 'Coins', 'number', 'Coins on the table (3–16)'],
+        ['colors', 'Colours', 'number', 'Ring colours (1–4)'],
+        ['memes', 'Memes', 'number', 'Meme faces (1–4)'],
+        ['walls', '🌳 Walls', 'number', 'Bush blockers (0–6)'],
+        ['mud', '🟤 Mud', 'number', 'Mud puddles (0–4)'],
+        ['fire', '🔥 Fire', 'number', 'Dragon fire gust lanes (0–2)'],
+        ['thunder', '⚡ Thunder', 'number', 'Thunder cloud on/off (0–1)'],
+        ['specials', '⭐ Specials', 'number', 'Heavy / Ricochet / Pulse coins (0–4)'],
+        ['passes', 'Passes', 'number', 'Player passes per match'],
+        ['maxShots', 'Max shots', 'number', 'Shot cap (10–200)'],
+        ['scenery', '🌋 Scenery', 'text', 'Background pictures only (no gameplay): volcano, tornado, meteor, tsunami, storm, dragon — comma separated, max 6'],
+      ];
+      const DEFAULT_ROW = { fromStreak: 0, name: 'New', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, fire: 0, thunder: 0, specials: 0, passes: 2, maxShots: 40, dvd: false, scenery: [] };
+      let ladder = null;
+
+      function setState(msg, kind) {
+        if (!stateEl) return;
+        stateEl.textContent = msg;
+        stateEl.style.color = kind === 'err' ? '#ff8a80' : kind === 'ok' ? '#9be7a7' : '';
+      }
+      function render() {
+        const tiers = (ladder && ladder.tiers) || [];
+        let html = '<tr>' + COLS.map(function (c) { return '<th title="' + c[3] + '">' + c[1] + '</th>'; }).join('') + '</tr>';
+        tiers.forEach(function (t, i) {
+          html += '<tr>' + COLS.map(function (c) {
+            const raw = t[c[0]] != null ? t[c[0]] : '';
+            const v = Array.isArray(raw) ? raw.join(', ') : raw;
+            const cls = c[0] === 'name' ? ' class="lt-name"' : (c[0] === 'scenery' ? ' class="lt-scenery"' : '');
+            const step = c[2] === 'number' && /aiAccuracy|aiDelay|turnSeconds/.test(c[0]) ? ' step="0.05"' : '';
+            return '<td><input data-i="' + i + '" data-k="' + c[0] + '" type="' + c[2] + '"' + cls + step + ' value="' + String(v).replace(/"/g, '&quot;') + '" title="' + c[3] + '"></td>';
+          }).join('') + '</tr>';
+        });
+        table.innerHTML = html;
+      }
+      table.addEventListener('input', function (e) {
+        const el = e.target;
+        if (!el || !el.dataset || el.dataset.i == null || !ladder) return;
+        const t = ladder.tiers[Number(el.dataset.i)];
+        if (!t) return;
+        if (el.dataset.k === 'scenery') {
+          t.scenery = String(el.value || '').split(/[\s,;|]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean).slice(0, 6);
+        } else {
+          t[el.dataset.k] = el.type === 'number' ? Number(el.value) : el.value;
+        }
+      });
+      function rawUrl(rel) {
+        const c = readGitCfg();
+        return 'https://raw.githubusercontent.com/' + (c.owner || 'Shadow-Candle-Studio') + '/' + (c.repo || 'LiteProjects') + '/' + (c.branch || 'main') + '/' + rel + '?t=' + Date.now();
+      }
+      async function load() {
+        setState('Loading cdn/ladder.json…');
+        try {
+          const res = await fetch(rawUrl('cdn/ladder.json'));
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          ladder = await res.json();
+          if (!Array.isArray(ladder.tiers)) ladder.tiers = [];
+          render();
+          setState('Loaded ' + ladder.tiers.length + ' ranks (' + (ladder.revision || 'no revision') + ').', 'ok');
+        } catch (e) {
+          setState('Load failed: ' + e.message + ' — starting from defaults.', 'err');
+          ladder = { schemaVersion: 2, revision: 'editor', tiers: [Object.assign({}, DEFAULT_ROW, { name: 'Bronze' })], memePool: ['1', '2', '5', '8'], rewards: { pullEveryNWins: 1, milestones: [3, 5, 10, 20] }, strings: {} };
+          render();
+        }
+      }
+      function currentJson() {
+        if (!ladder) return null;
+        ladder.tiers.sort(function (a, b) { return (Number(a.fromStreak) || 0) - (Number(b.fromStreak) || 0); });
+        if (ladder.tiers[0]) ladder.tiers[0].fromStreak = 0;
+        ladder.schemaVersion = 2;
+        ladder.revision = 'editor-' + new Date().toISOString().slice(0, 16);
+        return JSON.stringify(ladder, null, 4) + '\n';
+      }
+      document.getElementById('btnLadderLoad').onclick = load;
+      document.getElementById('btnLadderAdd').onclick = function () {
+        if (!ladder) { load(); return; }
+        const last = ladder.tiers[ladder.tiers.length - 1] || DEFAULT_ROW;
+        const row = Object.assign({}, last, { fromStreak: (Number(last.fromStreak) || 0) + 3, name: 'Rank ' + (ladder.tiers.length + 1), scenery: (last.scenery || []).slice() });
+        ladder.tiers.push(row);
+        render();
+      };
+      document.getElementById('btnLadderRemove').onclick = function () {
+        if (ladder && ladder.tiers.length > 1) { ladder.tiers.pop(); render(); }
+      };
+      document.getElementById('btnLadderCopy').onclick = async function () {
+        const text = currentJson();
+        if (!text) { setState('Load first.', 'err'); return; }
+        try { await navigator.clipboard.writeText(text); setState('Copied ladder.json to clipboard.', 'ok'); }
+        catch (_) { document.getElementById('io').value = text; setState('Copied into the JSON box below.', 'ok'); }
+      };
+      document.getElementById('btnLadderSave').onclick = async function () {
+        const text = currentJson();
+        if (!text) { setState('Load first.', 'err'); return; }
+        try {
+          const c = readGitCfg();
+          const base = '/repos/' + encodeURIComponent(c.owner) + '/' + encodeURIComponent(c.repo) + '/contents/';
+          async function putFile(rel, body, msg) {
+            let sha = null;
+            try {
+              const ex = await ghApi(base + rel.split('/').map(encodeURIComponent).join('/') + '?ref=' + encodeURIComponent(c.branch));
+              if (ex && ex.sha) sha = ex.sha;
+            } catch (_) { /* new file */ }
+            const payload = { message: msg, content: utf8ToBase64(body), branch: c.branch };
+            if (sha) payload.sha = sha;
+            return ghApi(base + rel.split('/').map(encodeURIComponent).join('/'), { method: 'PUT', body: payload });
+          }
+          setState('Saving cdn/ladder.json…');
+          await putFile('cdn/ladder.json', text, 'editor: update ladder tiers');
+          // Bump the manifest hash so clients re-download ladder.json.
+          try {
+            const res = await fetch(rawUrl('cdn/manifest.json'));
+            const man = await res.json();
+            const it = (man.items || []).find(function (x) { return x.filename === 'ladder.json'; });
+            if (it) {
+              it.hash = 'ladder-editor-' + Date.now().toString(36);
+              man.version = (Number(man.version) || 0) + 1;
+              await putFile('cdn/manifest.json', JSON.stringify(man, null, 2) + '\n', 'editor: bump ladder.json hash');
+            }
+          } catch (_) { /* manifest bump is best-effort */ }
+          setState('Saved! Players get the new ladder on their next refresh.', 'ok');
+        } catch (e) {
+          setState('Save failed: ' + e.message + ' (set the GitHub token in 💾 → ⚙ 設定)', 'err');
+        }
+      };
+      document.getElementById('btnLadderToggle') && (document.getElementById('btnLadderToggle').onclick = function () {
+        const bar = document.getElementById('ladderBar');
+        bar.open = !bar.open;
+        if (bar.open) { bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); if (!ladder) load(); }
+      });
+      document.getElementById('ladderBar').addEventListener('toggle', function () {
+        if (this.open && !ladder) load();
+      });
+    })();
   </script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 {
-  "version": 25,
+  "version": 29,
   "baseUrl": "",
   "memeConfig": "memes/index.json",
   "levelConfig": "levels/demo_behavior.json",
@@ -84,32 +84,32 @@
     },
     {
       "filename": "levels/1.json",
-      "hash": "level-1-v1",
+      "hash": "level-1-strategy-v2",
       "kind": "level"
     },
     {
       "filename": "levels/2.json",
-      "hash": "level-2-v1",
+      "hash": "level-2-strategy-v2",
       "kind": "level"
     },
     {
       "filename": "levels/3.json",
-      "hash": "level-3-v1",
+      "hash": "level-3-strategy-v2",
       "kind": "level"
     },
     {
       "filename": "levels/4.json",
-      "hash": "level-4-v1",
+      "hash": "level-4-strategy-v2",
       "kind": "level"
     },
     {
       "filename": "levels/5.json",
-      "hash": "level-5-v1",
+      "hash": "level-5-strategy-v2",
       "kind": "level"
     },
     {
       "filename": "levels/6.json",
-      "hash": "level-6-v1",
+      "hash": "level-6-setup-v1",
       "kind": "level"
     },
     {
@@ -271,7 +271,7 @@
     },
     {
       "filename": "ladder.json",
-      "hash": "ladder-cdn-2026-12-15-v2",
+      "hash": "ladder-scenery-2026-12-27",
       "kind": "json"
     }
   ]

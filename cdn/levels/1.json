@@ -5,58 +5,39 @@
     "wall": {
         "thickness": 64
     },
+    "shots": 2,
     "coins": [
         {
             "type": "coin",
             "class": 1,
-            "x": -220,
-            "y": 140,
-            "canshot": false,
-            "radius": 32,
-            "behavior": "FreezeBehavior",
-            "behaviors": [
-                "FreezeBehavior"
-            ],
-            "skinKey": "ice",
-            "skin": {
-                "default": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_01.png",
-                "idle": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_01.png"
-            },
-            "memeId": "maodie_cat_01"
-        },
-        {
-            "type": "coin",
-            "class": 1,
-            "x": 0,
-            "y": 190,
-            "canshot": false,
-            "radius": 32,
-            "behavior": "FlashStepBehavior",
-            "behaviors": [
-                "FlashStepBehavior"
-            ],
-            "skinKey": "gold",
-            "skin": {
-                "default": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/frog.png",
-                "idle": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/frog.png"
-            },
-            "memeId": "frog"
-        },
-        {
-            "type": "coin",
-            "class": 1,
-            "x": -60,
-            "y": -180,
             "canshot": true,
-            "radius": 32,
-            "memeId": "maodie_cat_02",
-            "skin": {
-                "default": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_02.png",
-                "idle": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_02.png",
-                "aim": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_02.png",
-                "shot": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_02.png",
-                "hitted": "https://raw.githubusercontent.com/Shadow-Candle-Studio/LiteProjects/main/cdn/textures/maodie_cat_02.png"
-            }
+            "memeId": "meme_pepe",
+            "x": 0,
+            "y": -170
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "memeId": "meme_doge",
+            "x": 0,
+            "y": 115
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "memeId": "meme_doge",
+            "x": -115,
+            "y": 175
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "memeId": "meme_doge",
+            "x": 115,
+            "y": 175
         }
     ]
 }

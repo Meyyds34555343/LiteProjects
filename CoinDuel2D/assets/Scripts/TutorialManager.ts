@@ -1,4 +1,4 @@
-import { _decorator, Animation, Component, Node, Vec2, Vec3, tween, Tween, Button, RigidBody2D, CircleCollider2D, Label, Camera, Canvas, UITransform } from 'cc';
+import { _decorator, Animation, Component, Node, Vec2, Vec3, tween, Tween, Button, RigidBody2D, CircleCollider2D, Label, Camera, Canvas, UITransform, Widget } from 'cc';
 import { GameLogic } from './GameLogic';
 import { UIManager } from './UIManager';
 import { CoinController } from './CoinController';
@@ -747,14 +747,28 @@ export class TutorialManager extends Component {
     /** 显示跳过按钮 */
     private _showSkipButton(): void {
         if (!this.btnSkip) return;
-        // The label text was baked into game.scene as 「跳过教程」, so it stayed
-        // Chinese in every language. Set it from i18n each time the button is
-        // shown, which also picks up a runtime language switch.
-        const label = this.btnSkip.node.getComponentInChildren(Label);
-        if (label) label.string = I18n.t('tutorial_skip');
-        SketchDraw.sketchifyNode(this.btnSkip.node, SKETCH_BLUE, 902, { tilt: 1.8, paperBase: false, scribbleDensity: 8 });
-        this.btnSkip.node.active = true;
-        // Skip sits on the bottom wall, right where the Streak/Best strip is drawn.
+        const n = this.btnSkip.node;
+        const ut = n.getComponent(UITransform);
+        if (ut) ut.setContentSize(116, 34);
+        const w = n.getComponent(Widget) ?? n.addComponent(Widget);
+        w.isAlignBottom = true;
+        w.isAbsoluteBottom = true;
+        w.bottom = 8;
+        w.isAlignHorizontalCenter = true;
+        w.horizontalCenter = 0;
+        w.isAlignTop = false;
+        w.updateAlignment();
+        const label = n.getComponentInChildren(Label);
+        if (label) {
+            label.string = I18n.t('tutorial_skip');
+            label.fontSize = 15;
+            label.lineHeight = 20;
+            const lut = label.node.getComponent(UITransform);
+            if (lut) lut.setContentSize(108, 28);
+        }
+        SketchDraw.sketchifyNode(n, SKETCH_BLUE, 902, { tilt: 1.2, paperBase: false, scribbleDensity: 8 });
+        n.active = true;
+        // Skip sits slimly on the bottom apron so it never overlaps the active board or coins.
         this._setBoardStatsVisible(false);
     }
 

@@ -1,4 +1,5 @@
 import { _decorator, Button, Color, Label, Node, Sprite, Component, tween, Vec3, UITransform } from 'cc';
+import { SketchDraw, SKETCH_GREEN, SKETCH_PAPER, SKETCH_YELLOW } from './SketchDraw';
 import { LevelState } from '../LevelData';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
 import { CAMPAIGN_STAGES } from '../Campaign/CampaignConfig';
@@ -123,6 +124,14 @@ export class UIStageItem extends Component {
 
         const button = this.getComponent(Button);
         if (button) button.interactable = !locked;
+
+        // Kid crayon stage tile: yellow = open, green = cleared, pale paper = locked.
+        SketchDraw.sketchifyNode(
+            this.node,
+            locked ? SKETCH_PAPER : (cleared ? SKETCH_GREEN : SKETCH_YELLOW),
+            500 + stageId,
+            { tilt: ((stageId % 3) - 1) * 2.2, paperBase: locked, scribbleDensity: 10 },
+        );
 
         this._refreshStars(stageId, locked);
         this._refreshName(stageId);
