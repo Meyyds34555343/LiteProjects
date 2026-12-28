@@ -84,22 +84,14 @@ export class RunProgressionManager extends Component {
     private _positionAura(shooter: Node): void {
         if (!this._aura?.isValid) return;
         const ut = shooter.getComponent(UITransform);
-        const r = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : 24;
-        const bob = Math.sin(this._bobTime * 7) * 5;
-        // Flip below the coin when near the top rail so "YOU" never overlaps top HUD banners.
-        const nearTop = shooter.position.y > 195;
-        if (nearTop !== this._lastNearTop) {
-            this._lastNearTop = nearTop;
-            this._paintAura(this._aura.getComponent(Graphics), nearTop);
-        }
-        this._aura.setPosition(
-            shooter.position.x,
-            nearTop ? shooter.position.y - r - 26 - bob : shooter.position.y + r + 26 + bob,
-            0,
-        );
+        const r = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : 28;
+        const pulse = 0.5 + 0.5 * Math.sin(this._bobTime * 4.5);
+        this._aura.setPosition(shooter.position.x, shooter.position.y, 0);
+        // Render directly UNDERNEATH the coins as a subtle breathing halo ring (no floating YOU bubble)
         if (this._aura.parent) {
-            this._aura.setSiblingIndex(this._aura.parent.children.length - 1);
+            this._aura.setSiblingIndex(0);
         }
+        this._paintAura(this._aura.getComponent(Graphics), r, pulse);
     }
 
     public hideAura(): void {
@@ -117,60 +109,33 @@ export class RunProgressionManager extends Component {
         return null;
     }
 
-    private _paintAura(g: Graphics | null, nearTop: boolean): void {
+    private _paintAura(g: Graphics | null, coinRadius = 28, pulse = 0.5): void {
         if (!g?.isValid) return;
-        const w = 78;
-        const h = 26;
         g.clear();
-        SketchDraw.box(g, -w / 2, -h / 2 + 2, w, h, SKETCH_GREEN, 71, {
-            paperBase: false,
-            scribbleDensity: 6,
-            inkWidth: 2.0,
-            wobble: 1.8,
-        });
-        g.fillColor = SKETCH_GREEN;
-        if (nearTop) {
-            g.moveTo(-6, h / 2 + 2);
-            g.lineTo(6, h / 2 + 2);
-            g.lineTo(0, h / 2 + 12);
-        } else {
-            g.moveTo(-6, -h / 2 + 2);
-            g.lineTo(6, -h / 2 + 2);
-            g.lineTo(0, -h / 2 - 8);
-        }
-        g.close();
-        g.fill();
-        g.strokeColor = SKETCH_INK;
-        g.lineWidth = 2;
+        const outerR = coinRadius + 7 + pulse * 4.5;
+        const innerR = coinRadius + 3.5 + pulse * 2.0;
+        // Soft luminous ambient glow ring under the active coin
+        g.strokeColor = new Color(56, 220, 152, Math.round(48 + pulse * 44));
+        g.lineWidth = 6.0;
+        g.circle(0, 0, outerR);
+        g.stroke();
+        // Crisp thin inner highlight ring
+        g.strokeColor = new Color(110, 248, 188, Math.round(145 + pulse * 75));
+        g.lineWidth = 2.2;
+        g.circle(0, 0, innerR);
         g.stroke();
     }
 
-    /** Bobbing hand-drawn green crayon "YOU" indicator matching Ladder Mode. */
+    /** Subtle pulsing glowing ring directly underneath the active coin (replaces green YOU bubble). */
     private _ensureAura(parent: Node): Node {
         if (this._aura?.isValid) return this._aura;
         const node = new Node('RunAura');
         node.layer = parent.layer;
         parent.addChild(node);
-        node.addComponent(UITransform).setContentSize(88, 34);
-        node.angle = 2.5;
-
+        node.setSiblingIndex(0);
+        node.addComponent(UITransform).setContentSize(110, 110);
         const g = node.addComponent(Graphics);
-        this._lastNearTop = false;
-        this._paintAura(g, false);
-
-        const txtNode = new Node('Label');
-        txtNode.layer = node.layer;
-        node.addChild(txtNode);
-        txtNode.setPosition(0, 2, 0);
-        txtNode.addComponent(UITransform).setContentSize(76, 24);
-        const lbl = txtNode.addComponent(Label);
-        lbl.fontSize = 15;
-        lbl.lineHeight = 22;
-        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-        lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        SketchDraw.styleLabel(lbl, false);
-        lbl.string = 'YOU';
-
+        this._paintAura(g, 28, 0.5);
         this._aura = node;
         return node;
     }

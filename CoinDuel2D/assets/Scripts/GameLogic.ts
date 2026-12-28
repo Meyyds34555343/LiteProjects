@@ -27,6 +27,7 @@ import { GameLogicInterpreter, ModRuntimeHost } from './Mod/GameLogicInterpreter
 import { TableController } from './TableController';
 import { JuiceKit } from './UI/JuiceKit';
 import { Haptics } from './UI/Haptics';
+import { HudSafeArea } from './UI/HudSafeArea';
 import { DvdBackdrop } from './UI/DvdBackdrop';
 import { HitboxIndicator } from './UI/HitboxIndicator';
 import { MechanicInteractHUD } from './UI/MechanicInteractHUD';
@@ -273,6 +274,28 @@ export class GameLogic extends Component {
     private _mainCameraComp: Camera | null = null;
     private _originalCamPos: Vec3 = new Vec3();
     private _defaultOrthoHeight: number = 0;
+    private _cameraSafePanX: number = 0;
+    private _cameraSafePanY: number = 0;
+
+    /** Authoritative fitted camera rest position from fitCameraToTable(). */
+    public get fittedCamPos(): Readonly<Vec3> {
+        return this._originalCamPos;
+    }
+
+    /** Authoritative fitted safe-margin orthoHeight from fitCameraToTable(). */
+    public get fittedOrthoHeight(): number {
+        return this._defaultOrthoHeight;
+    }
+
+    /** Maximum horizontal world-unit camera pan that keeps all 4 wooden rails inside safe margins. */
+    public get cameraSafePanX(): number {
+        return this._cameraSafePanX;
+    }
+
+    /** Maximum vertical world-unit camera pan that keeps all 4 wooden rails inside safe margins. */
+    public get cameraSafePanY(): number {
+        return this._cameraSafePanY;
+    }
 
     /** 慢动作是否生效中 */
     private _isSlowMotion: boolean = false;
@@ -2974,34 +2997,32 @@ export class GameLogic extends Component {
         const cam = this._mainCameraComp;
         const camNode = this._mainCameraNode;
         if (!cam || !camNode) return;
-        const ft = this._hudReserve = Math.min(0.3, Math.max(0, hudReserve));
-        const fb = this._hudReserveBottom = Math.min(0.3, Math.max(0, bottomReserve));
+        const ft = this._hudReserve = Math.min(0.32, Math.max(0, hudReserve));
+        const fb = this._hudReserveBottom = Math.min(0.32, Math.max(0, bottomReserve));
         const size = view.getVisibleSize();
         const winSize = screen.windowSize;
-        // Always use the real framebuffer aspect ratio so narrow phones (9:19.5 / 9:20) never clip left/right rails!
-        const aspect = (winSize && winSize.width > 0 && winSize.height > 0)
-            ? (winSize.width / winSize.height)
-            : (size.width / Math.max(1, size.height));
-        // Phone-safe outer margins so wooden rails & corner brackets never clip on any phone aspect ratio.
-        const marginX = 44;
-        const marginY = 32;
-        const halfH = this.tableHeight / 2 + marginY;
-        const halfW = this.tableWidth / 2 + marginX;
-        const innerHalf = this.tableHeight / 2 - this.wallThickness;
+        // Use the narrower of visible design aspect and framebuffer aspect so left/right wooden rails never clip.
+        const visAspect = (size && size.width > 0 && size.height > 0) ? (size.width / size.height) : (9 / 16);
+        const winAspect = (winSize && winSize.width > 0 && winSize.height > 0) ? (winSize.width / winSize.height) : visAspect;
+        const aspect = Math.max(0.3, Math.min(visAspect, winAspect));
 
-        // Smallest zoom where the table edges are on screen and the coin area (inside
-        // the walls) clears both HUD bands; walls may sit under the HUD, coins may not.
-        let ortho = Math.max(halfH, halfW / aspect, innerHalf / Math.max(0.2, 1 - ft - fb));
-        let lift = 0;
-        for (let i = 0; i < 200; i++) {
-            const lo = Math.max(innerHalf - ortho * (1 - 2 * ft), halfH - ortho);
-            const hi = Math.min(ortho * (1 - 2 * fb) - innerHalf, ortho - halfH);
-            if (lo <= hi) {
-                lift = Math.max(lo, Math.min(hi, 0));
-                break;
-            }
-            ortho *= 1.005;
-        }
+        // Responsive safe-area margins: guarantee the ENTIRE wooden frame sits inside the screen
+        // with at least 12px of breathing room on all four sides and clears both top/bottom HUD bands.
+        const inset = HudSafeArea.insets();
+        const visW = Math.max(320, size?.width || 720);
+        const sideFrac = Math.min(0.18, (Math.max(inset.left, inset.right) + 12) / visW);
+        const frameHalfW = this.tableWidth / 2 + 12;
+        const frameHalfH = this.tableHeight / 2 + 12;
+
+        const orthoFromWidth = frameHalfW / Math.max(0.2, aspect * (1 - 2 * sideFrac));
+        const orthoFromHeight = frameHalfH / Math.max(0.2, 1 - ft - fb);
+        const ortho = Math.max(frameHalfH, orthoFromWidth, orthoFromHeight);
+        // Center the wooden frame inside the safe vertical band [fb, 1 - ft] between HUD header & bottom dock.
+        const lift = ortho * (ft - fb);
+
+        // Remaining world-unit slack beyond the safe margins on each axis (0 when tightly constrained).
+        this._cameraSafePanX = Math.max(0, ortho * aspect * (1 - 2 * sideFrac) - frameHalfW);
+        this._cameraSafePanY = Math.max(0, ortho * (1 - ft - fb) - frameHalfH);
 
         this._defaultOrthoHeight = ortho;
         this._originalCamPos.set(this._baseCamPos.x, this._baseCamPos.y + lift, this._baseCamPos.z);

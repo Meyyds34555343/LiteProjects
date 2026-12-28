@@ -33,6 +33,7 @@ import { KidArt } from '../UI/KidArt';
 import { CoinMedallionFrame } from '../UI/CoinMedallionFrame';
 import { ScMobileTheme } from '../UI/ScMobileTheme';
 import { DisasterBackdrop } from '../UI/DisasterBackdrop';
+import { ParallaxBackdrop } from '../UI/ParallaxBackdrop';
 import { LadderContent } from './LadderContent';
 import { dealFaces, facesMatch, legalTargets, MatchFace } from './LadderContentSchema';
 import type { LadderTier } from './LadderContentSchema';
@@ -180,6 +181,8 @@ export class LadderManager extends Component {
     public get playerScore(): number { return this._playerScore; }
     public get aiScore(): number { return this._aiScore; }
     public get hudNode(): Node | null { return this._hudRoot; }
+    public get passBtnNode(): Node | null { return this._passBtn; }
+    public get demoBtnNode(): Node | null { return this._demoBtn; }
     public get result(): LadderResult | null { return this._result; }
     public get tierIndex(): number { return this._tierIndex; }
     public get tierName(): string { return this._tierName; }
@@ -232,12 +235,17 @@ export class LadderManager extends Component {
         this._spawnBoard();
         this._lastThunderShot = -1;
         this._planThunder();
-        // Interactive disaster scenery behind the board (always includes interactive volcano + tier scenery).
+        // Multi-layer clipped parallax arena background (Bronze=River, Silver=Desert, Gold/Diamond=Sunset)
         const world = this._gl.node.parent;
         if (world?.isValid) {
-            const apron = world.getChildByName('TableApron') ?? world.getChildByName('TableGreen');
-            const scenery = Array.from(new Set(['volcano', ...(this._tier?.scenery ?? [])]));
-            DisasterBackdrop.show(world, scenery, apron ? Math.max(0, apron.getSiblingIndex()) : 0);
+            DisasterBackdrop.clear(world);
+            ParallaxBackdrop.show(
+                world,
+                ParallaxBackdrop.themeForLadderTier(this._tierIndex),
+                this._gl.tableWidth,
+                this._gl.tableHeight,
+                this._gl.wallThickness,
+            );
         }
         // _state starts as 'ended' (nothing to update before setup); _beginTurn ignores ended matches.
         this._state = 'resolving';
@@ -351,12 +359,21 @@ export class LadderManager extends Component {
             return;
         }
 
+        const shooterFace = shooter ? this._faces.get(shooter) : null;
+        const allFacesMatch = !!shooterFace
+            && direct.length === 1
+            && allTouched.length === 1
+            && allTouched.every((c) => {
+                const cf = this._faces.get(c);
+                return !!cf && facesMatch(shooterFace, cf) && this._legal.has(c);
+            });
+
         if (direct.length === 0) {
             this._resetMult(side);
             this._lastLegalSide = null;
             this._fxCaption(fxAt, LadderContent.t('ladder_miss'), new Color(220, 220, 230, 255), 26);
-        } else if (allTouched.length >= 2 || allTouched.some((c) => !this._legal.has(c))) {
-            // Core CoinDuel rule: hitting 2+ coins (direct or chain) OR touching a non-matching coin is a foul.
+        } else if (allTouched.length >= 2 || !allFacesMatch) {
+            // Core CoinDuel rule: hitting 2+ coins (direct or chain) OR touching a coin with different color AND different meme is ALWAYS a foul.
             this._resetMult(side);
             SoundManager.instance?.playSecondaryCollision(0.8);
             this._fxCaption(fxAt, LadderContent.t('ladder_foul'), FOUL_RED, 30);
@@ -594,16 +611,35 @@ export class LadderManager extends Component {
         this._lastTickSecond = -1;
 
         this._computeLegal();
-        // Safety guard: if a turn ever starts with only 1 unmatchable last coin, the previous scorer wins.
         const others = this._liveCoins().filter((c) => c !== this._shooter);
-        if (others.length === 1 && this._legal.size === 0) {
-            const winner = this._lastScorerSide ?? (side === 'player' ? 'ai' : 'player');
-            this._fxCaption(others[0].position.clone(), 'NO MATCH · LAST HIT WINS', SCORE_GOLD, 30);
-            this._finishing = true;
-            this._state = 'resolving';
-            this._refreshPassButton();
-            this.scheduleOnce(() => this._finish(winner === 'player' ? 'win' : 'lose'), 0.65);
-            return;
+        // Never allow hitting a coin with different color AND different meme:
+        // if no coin on the table matches the current shooter, either end by checkmate (last hitter wins)
+        // or, on the opening turn before any shot, align a playable match so the board is never deadlocked.
+        if (others.length > 0 && this._legal.size === 0) {
+            if (this._lastScorerSide) {
+                const winner = this._lastScorerSide;
+                const fxPos = (others[0] ?? this._shooter)!.position.clone();
+                this._fxCaption(fxPos, 'NO MATCH · LAST HIT WINS', SCORE_GOLD, 30);
+                this._finishing = true;
+                this._state = 'resolving';
+                this._refreshPassButton();
+                this.scheduleOnce(() => this._finish(winner === 'player' ? 'win' : 'lose'), 0.65);
+                return;
+            }
+            const sf = this._shooter ? this._faces.get(this._shooter) : null;
+            const target = others[0];
+            const tf = target ? this._faces.get(target) : null;
+            if (sf && tf && target) {
+                tf.color = sf.color;
+                const oldRing = target.getChildByName('ColorRing');
+                if (oldRing?.isValid) {
+                    oldRing.removeFromParent();
+                    oldRing.destroy();
+                }
+                this._addColorRing(target, tf.color % RING_COLORS.length);
+                MemeChainLink.tagCoin(target, tf.meme, tf.color % RING_COLORS.length);
+                this._computeLegal();
+            }
         }
         gl.waitingPlayerOperation();
         gl.setOnlyCoinInteractive(this._shooter);
@@ -619,9 +655,7 @@ export class LadderManager extends Component {
         // "Your turn" nudge so a player looking away feels it.
         if (changed && side === 'player') Haptics.tap();
 
-        if (this._wild) {
-            this._fxCaption(this._shooter!.position.clone(), LadderContent.t('ladder_wild'), WILD_PINK, 32);
-        } else if (side === 'player' && !this._hintShown) {
+        if (side === 'player' && !this._hintShown) {
             this._hintShown = true;
             this._fxCaption(new Vec3(0, 60, 0), LadderContent.t('ladder_match_hint'), SCORE_GOLD, 26);
         }
@@ -755,20 +789,17 @@ export class LadderManager extends Component {
 
     private _computeLegal(): void {
         this._legal.clear();
+        this._wild = false;
         const shooter = this._shooter;
         const face = shooter ? this._faces.get(shooter) : null;
         const others = this._liveCoins().filter((c) => c !== shooter);
-        if (!face) { others.forEach((c) => this._legal.add(c)); this._wild = true; return; }
-        const withFaces = others.map((n) => ({ n, ...this._faces.get(n)! }));
-        // Never allow WILD escape on the final remaining coin: it must match color or meme.
-        if (withFaces.length === 1) {
-            this._wild = false;
-            if (facesMatch(face, withFaces[0])) this._legal.add(withFaces[0].n);
-            return;
+        if (!face) return;
+        for (const n of others) {
+            const otherFace = this._faces.get(n);
+            if (otherFace && facesMatch(face, otherFace)) {
+                this._legal.add(n);
+            }
         }
-        const { targets, wild } = legalTargets(face, withFaces);
-        for (const t of targets) this._legal.add(t.n);
-        this._wild = wild;
     }
 
     /** Green pulse on legal targets during the player's turn (CoinController's built-in highlight). */
@@ -918,6 +949,17 @@ export class LadderManager extends Component {
         const token = ++this._turnToken;
         this.unscheduleAllCallbacks();
         this._clearBoard();
+        const world = gl.node.parent;
+        if (world?.isValid) {
+            DisasterBackdrop.clear(world);
+            ParallaxBackdrop.show(
+                world,
+                ParallaxBackdrop.themeForLadderTier(this._tierIndex),
+                gl.tableWidth,
+                gl.tableHeight,
+                gl.wallThickness,
+            );
+        }
 
         const m0 = this._memes[0] ?? '1';
         const m1 = this._memes[1] ?? m0;
@@ -1147,7 +1189,11 @@ export class LadderManager extends Component {
                 const face = this._faces.get(c);
                 if (!face) continue;
                 face.color = (face.color + 1) % colors;
-                c.getChildByName('ColorRing')?.destroy();
+                const oldRing = c.getChildByName('ColorRing');
+                if (oldRing?.isValid) {
+                    oldRing.removeFromParent();
+                    oldRing.destroy();
+                }
                 this._addColorRing(c, face.color % RING_COLORS.length);
                 MemeChainLink.tagCoin(c, face.meme, face.color % RING_COLORS.length);
                 zapped++;
@@ -1319,67 +1365,57 @@ export class LadderManager extends Component {
         const uiManagerNode = uiCanvas.getChildByName('UIManager');
         const below = uiManagerNode ? uiManagerNode.getSiblingIndex() : Math.max(0, uiCanvas.children.length - 1);
 
+        // Single slim translucent dark top bar: Left "You 0" · Center thin timer bar (8.9s) · Right "AI 0"
         const root = new Node('Ladder_HUD');
         root.layer = uiCanvas.layer;
         uiCanvas.addChild(root);
         root.setSiblingIndex(below);
-        const hudW = 360;
-        const hudH = 88;
+        const canvasW = uiCanvas.getComponent(UITransform)?.width || 720;
+        const inset = HudSafeArea.insets();
+        const hudW = Math.max(220, Math.min(316, Math.round(canvasW - (inset.left + inset.right + 280))));
+        const hudH = 44;
         root.addComponent(UITransform).setContentSize(hudW, hudH);
         const widget = root.addComponent(Widget);
         widget.isAlignTop = true;
         widget.isAbsoluteTop = true;
-        // Sit cleanly below the top-left "?" and top-right 52x52 Back/Music/Vibe row in portrait
-        widget.top = 78 + HudSafeArea.insets().top;
+        widget.top = 16 + HudSafeArea.insets().top;
         widget.isAlignHorizontalCenter = true;
         widget.horizontalCenter = 0;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
-        // SC Mobile × Scenario top-center HUD banner (real Scenario sc_hud_bar.png + crisp fallback)
         root.angle = 0;
         const bg = root.addComponent(Graphics);
-        ScMobileTheme.drawCard(bg, hudW, hudH, 20, ScMobileTheme.NAVY_DEEP, ScMobileTheme.BLUE, 2, ScMobileTheme.EMERALD);
-        ScMobileTheme.attachBgSprite(root, ScMobileTheme.HUD_BAR_BG, hudW, hudH, () => {
-            if (bg.isValid) bg.clear();
-        });
+        bg.fillColor = new Color(12, 16, 24, 184);
+        bg.roundRect(-hudW / 2, -hudH / 2, hudW, hudH, 22);
+        bg.fill();
+        bg.strokeColor = new Color(255, 255, 255, 36);
+        bg.lineWidth = 1.0;
+        bg.roundRect(-hudW / 2, -hudH / 2, hudW, hudH, 22);
+        bg.stroke();
 
-        // Clean SC Mobile horizontal progress bar
+        // Thin 4px timer bar centered in the translucent top bar
         const barNode = new Node('DuoProgressBar');
         barNode.layer = root.layer;
         root.addChild(barNode);
-        barNode.setPosition(0, -27, 0);
+        barNode.setPosition(0, -10, 0);
         barNode.angle = 0;
-        barNode.addComponent(UITransform).setContentSize(296, 18);
+        barNode.addComponent(UITransform).setContentSize(112, 6);
         this._progressGfx = barNode.addComponent(Graphics);
-        this._progressLbl = this._makeLabel(barNode, 0, 0, 150, 12, ScMobileTheme.WHITE);
+        this._progressLbl = null;
 
         this._hudRoot = root;
-        this._scoreLabel = this._makeLabel(root, 0, 21, hudW - 22, 23, ScMobileTheme.WHITE);
-        this._statusLabel = this._makeLabel(root, 0, -3, hudW - 22, 16, ScMobileTheme.EMERALD);
-
-        // Compact SC Mobile corner badge tucked cleanly below the top-center HUD in portrait
-        const corner = new Node('Ladder_CornerMeta');
-        corner.layer = uiCanvas.layer;
-        uiCanvas.addChild(corner);
-        corner.setSiblingIndex(below);
-        const cw = 216;
-        const ch = 44;
-        corner.addComponent(UITransform).setContentSize(cw, ch);
-        const cWgt = corner.addComponent(Widget);
-        cWgt.isAlignTop = true;
-        cWgt.isAbsoluteTop = true;
-        cWgt.top = 172 + HudSafeArea.insets().top;
-        cWgt.isAlignHorizontalCenter = true;
-        cWgt.horizontalCenter = 0;
-        cWgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        cWgt.updateAlignment();
-        corner.angle = 0;
-        const cg = corner.addComponent(Graphics);
-        ScMobileTheme.drawCard(cg, cw, ch, 14, ScMobileTheme.NAVY_GLASS, ScMobileTheme.BLUE, 1.5);
-        this._tierLabel = this._makeLabel(corner, 0, 9, cw - 14, 13, ScMobileTheme.WHITE);
-        this._cornerMetaLabel = this._makeLabel(corner, 0, -10, cw - 14, 12, new Color(156, 198, 255, 255));
-        this._cornerBadge = corner;
+        // Left: player score, Center: timer countdown, Right: AI score
+        const sideW = Math.max(66, Math.round(hudW * 0.29));
+        const sideX = Math.round(hudW * 0.5 - sideW * 0.5 - 12);
+        const midW = Math.max(78, hudW - sideW * 2 - 20);
+        this._scoreLabel = this._makeLabel(root, -sideX, 0, sideW, 15, new Color(242, 246, 252, 245));
+        this._scoreLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
+        this._statusLabel = this._makeLabel(root, 0, 6, midW, 13, new Color(216, 226, 240, 235));
+        this._tierLabel = this._makeLabel(root, sideX, 0, sideW, 15, new Color(242, 246, 252, 245));
+        this._tierLabel.horizontalAlign = Label.HorizontalAlign.RIGHT;
+        this._cornerMetaLabel = null;
+        this._cornerBadge = null;
 
         this._buildPassButton(uiCanvas, below);
         this._buildDemoButton(uiCanvas, below);
@@ -1387,48 +1423,38 @@ export class LadderManager extends Component {
         this._updateProgressBar(1);
     }
 
-    /** Duolingo-style chunky rounded progress bar showing how close the match is to the Final Coin. */
+    /** Clean thin 4px timer bar inside the slim translucent top scoreboard. */
     private _updateProgressBar(dt: number): void {
         const g = this._progressGfx;
         if (!g?.isValid) return;
 
-        const barW = 288;
-        const barH = 15;
-        const total = Math.max(1, this._totalTargets);
-        const remainingTargets = Math.max(0, this._liveCoins().length - 1);
-        const cleared = Math.max(0, total - remainingTargets);
-        const targetRatio = this._demoStep > 0 ? this._demoStep / 3 : Math.min(1, cleared / total);
+        const barW = 108;
+        const barH = 4;
+        const turnMax = Math.max(1, this._tier?.turnSeconds ?? 12);
+        const targetRatio = this._demoStep > 0
+            ? this._demoStep / 3
+            : Math.max(0, Math.min(1, this._timeLeft / turnMax));
 
-        this._progressShown += (targetRatio - this._progressShown) * Math.min(1, dt * 8);
-        const fillRatio = Math.max(0.06, Math.min(1, this._progressShown));
-        const isFinal = this._demoStep === 0 && remainingTargets <= 1;
+        this._progressShown += (targetRatio - this._progressShown) * Math.min(1, dt * 12);
+        const fillRatio = Math.max(0.03, Math.min(1, this._progressShown));
+        const low = this._demoStep === 0 && this._timeLeft <= 3;
 
         g.clear();
-        // Sleek SC Mobile dark navy progress track
-        g.fillColor = new Color(4, 16, 56, 230);
-        g.roundRect(-barW / 2, -barH / 2, barW, barH, barH / 2);
+        g.fillColor = new Color(255, 255, 255, 34);
+        g.roundRect(-barW / 2, -barH / 2, barW, barH, 2);
         g.fill();
-        g.strokeColor = new Color(56, 136, 255, 160);
-        g.lineWidth = 1.4;
-        g.roundRect(-barW / 2, -barH / 2, barW, barH, barH / 2);
-        g.stroke();
 
-        // Crisp emerald (or gold on Final Coin!) fill bar
         const fillW = Math.max(barH, Math.round(barW * fillRatio));
-        g.fillColor = isFinal ? ScMobileTheme.GOLD : ScMobileTheme.EMERALD;
-        g.roundRect(-barW / 2 + 1, -barH / 2 + 1, fillW - 2, barH - 2, (barH - 2) / 2);
+        g.fillColor = low
+            ? new Color(235, 86, 76, 235)
+            : this._currentSide === 'player'
+                ? new Color(76, 214, 146, 230)
+                : new Color(224, 168, 72, 220);
+        g.roundRect(-barW / 2, -barH / 2, fillW, barH, 2);
         g.fill();
-
-        if (this._progressLbl?.isValid) {
-            this._progressLbl.string = this._demoStep > 0
-                ? `DEMO ${this._demoStep} / 3`
-                : isFinal
-                    ? 'FINAL COIN!'
-                    : `${cleared} / ${total}`;
-        }
     }
 
-    /** Crisp bobbing "YOU ▼" / "AI ▼" indicator directly above the active shooter coin. */
+    /** Subtle pulsing glowing ring directly underneath the active coin (replaces bright green YOU / AI bubble). */
     private _updateSelfMarker(): void {
         const gl = this._gl;
         const shooter = this._shooter;
@@ -1446,55 +1472,38 @@ export class LadderManager extends Component {
             const m = new Node('LadderSelfMarker');
             m.layer = gl.coinGroup.layer;
             gl.coinGroup.addChild(m);
-            m.addComponent(UITransform).setContentSize(88, 30);
+            m.setSiblingIndex(0);
+            m.addComponent(UITransform).setContentSize(112, 112);
             this._selfMarkerBg = m.addComponent(Graphics);
-            this._selfMarkerLbl = this._makeLabel(m, 0, 2, 80, 15, Color.WHITE);
+            this._selfMarkerLbl = null;
             this._selfMarker = m;
         }
 
         const isYou = this._state === 'player';
+        if (isYou) {
+            // Player's playable coin uses CoinController's soft pulsing white selection ring (rgba(255,255,255,0.45)).
+            this._hideSelfMarker();
+            return;
+        }
         const r = gl.coinRadius;
-        const bob = Math.sin(this._selfBobTime * 7) * 5;
-        const nearTop = shooter.position.y > (gl.tableHeight / 2 - gl.wallThickness - 82);
+        const pulse = 0.5 + 0.5 * Math.sin(this._selfBobTime * 4.8);
         this._selfMarker.active = true;
-        this._selfMarker.setSiblingIndex(gl.coinGroup.children.length - 1);
-        this._selfMarker.setPosition(
-            shooter.position.x,
-            nearTop ? shooter.position.y - r - 26 - bob : shooter.position.y + r + 26 + bob,
-            0,
-        );
+        this._selfMarker.setSiblingIndex(0);
+        this._selfMarker.setPosition(shooter.position.x, shooter.position.y, 0);
 
         if (this._selfMarkerBg?.isValid) {
             const g = this._selfMarkerBg;
-            const w = isYou ? 76 : 58;
-            const h = 26;
-            const fill = isYou ? ScMobileTheme.EMERALD : ScMobileTheme.RED;
             g.clear();
-            this._selfMarker.angle = 0;
-            g.fillColor = fill;
-            g.roundRect(-w / 2, -h / 2 + 2, w, h, 13);
-            g.fill();
-            g.strokeColor = ScMobileTheme.NAVY_DEEP;
-            g.lineWidth = 2;
-            g.roundRect(-w / 2, -h / 2 + 2, w, h, 13);
+            const outerR = r + 7 + pulse * 4.5;
+            const innerR = r + 3.5 + pulse * 2.0;
+            g.strokeColor = new Color(235, 92, 78, Math.round(44 + pulse * 36));
+            g.lineWidth = 5.0;
+            g.circle(0, 0, outerR);
             g.stroke();
-            // Crisp pointer triangle
-            g.fillColor = fill;
-            if (nearTop) {
-                g.moveTo(-6, h / 2 + 2);
-                g.lineTo(6, h / 2 + 2);
-                g.lineTo(0, h / 2 + 11);
-            } else {
-                g.moveTo(-6, -h / 2 + 2);
-                g.lineTo(6, -h / 2 + 2);
-                g.lineTo(0, -h / 2 - 7);
-            }
-            g.close();
-            g.fill();
-        }
-        if (this._selfMarkerLbl?.isValid) {
-            this._selfMarkerLbl.string = isYou ? 'YOU' : 'AI';
-            this._selfMarkerLbl.color = isYou ? ScMobileTheme.INK : ScMobileTheme.WHITE;
+            g.strokeColor = new Color(248, 130, 114, Math.round(135 + pulse * 60));
+            g.lineWidth = 2.0;
+            g.circle(0, 0, innerR);
+            g.stroke();
         }
     }
 
@@ -1507,24 +1516,31 @@ export class LadderManager extends Component {
         btn.layer = uiCanvas.layer;
         uiCanvas.addChild(btn);
         btn.setSiblingIndex(siblingIndex);
-        const w = 190;
-        const h = 58;
+        const w = 148;
+        const h = 36;
         btn.addComponent(UITransform).setContentSize(w, h);
         const widget = btn.addComponent(Widget);
         widget.isAlignBottom = true;
         widget.isAbsoluteBottom = true;
-        widget.bottom = 18 + HudSafeArea.insets().bottom;
+        widget.bottom = 26 + HudSafeArea.insets().bottom;
         widget.isAlignHorizontalCenter = true;
         widget.horizontalCenter = 0;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
         btn.addComponent(UIOpacity);
 
+        // Unified sleek dark translucent pill (consistent with bottom dock)
         btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        ScMobileTheme.drawCard(g, w, h, 24, ScMobileTheme.BLUE, ScMobileTheme.BLUE_GLOW, 1.8);
+        g.fillColor = new Color(14, 18, 28, 198);
+        g.roundRect(-w / 2, -h / 2, w, h, 18);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 42);
+        g.lineWidth = 1.0;
+        g.roundRect(-w / 2, -h / 2, w, h, 18);
+        g.stroke();
 
-        this._passLabel = this._makeLabel(btn, 0, 0, w - 16, 22, ScMobileTheme.WHITE);
+        this._passLabel = this._makeLabel(btn, 0, 0, w - 16, 14, new Color(236, 242, 250, 240));
         btn.on(Node.EventType.TOUCH_END, () => {
             if (this._demoStep > 0) this.skipDemo();
             else this.passTurn();
@@ -1533,13 +1549,13 @@ export class LadderManager extends Component {
         this._refreshPassButton();
     }
 
-    /** Small "?" button in the top-left so players can re-watch the example rounds anytime. */
+    /** Subtle semi-transparent "?" utility icon in top-left (no heavy colored box). */
     private _buildDemoButton(uiCanvas: Node, siblingIndex: number): void {
         const btn = new Node('Ladder_DemoBtn');
         btn.layer = uiCanvas.layer;
         uiCanvas.addChild(btn);
         btn.setSiblingIndex(siblingIndex);
-        const s = 48;
+        const s = 38;
         btn.addComponent(UITransform).setContentSize(s, s);
         const widget = btn.addComponent(Widget);
         widget.isAlignTop = true;
@@ -1547,15 +1563,21 @@ export class LadderManager extends Component {
         widget.top = 18 + HudSafeArea.insets().top;
         widget.isAlignLeft = true;
         widget.isAbsoluteLeft = true;
-        widget.left = 20 + HudSafeArea.insets().left;
+        widget.left = 14 + HudSafeArea.insets().left;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
         btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        ScMobileTheme.drawCard(g, s, s, 14, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
+        g.fillColor = new Color(14, 18, 28, 108);
+        g.circle(0, 0, s / 2);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 32);
+        g.lineWidth = 1.0;
+        g.circle(0, 0, s / 2);
+        g.stroke();
 
-        const lbl = this._makeLabel(btn, 0, 0, s, 24, ScMobileTheme.WHITE);
+        const lbl = this._makeLabel(btn, 0, 0, s, 18, new Color(235, 242, 252, 200));
         lbl.string = '?';
         btn.on(Node.EventType.TOUCH_END, () => this.watchExampleRounds(), this);
         this._demoBtn = btn;
@@ -1588,20 +1610,18 @@ export class LadderManager extends Component {
         node.layer = parent.layer;
         parent.addChild(node);
         node.setPosition(x, y, 0);
-        node.addComponent(UITransform).setContentSize(width, size + 10);
+        node.addComponent(UITransform).setContentSize(width, size + 8);
         const lbl = node.addComponent(Label);
         lbl.useSystemFont = true;
-        lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Arial';
+        lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
         lbl.fontSize = size;
-        lbl.lineHeight = size + 6;
+        lbl.lineHeight = size + 4;
         lbl.isBold = true;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
         lbl.overflow = Label.Overflow.SHRINK;
         lbl.color = color;
-        lbl.enableOutline = true;
-        lbl.outlineColor = new Color(255, 252, 240, 210);
-        lbl.outlineWidth = 2;
+        lbl.enableOutline = false;
         return lbl;
     }
 
@@ -1609,8 +1629,7 @@ export class LadderManager extends Component {
         if (!this._scoreLabel || !this._statusLabel) return;
 
         if (this._demoStep > 0) {
-            if (this._tierLabel) this._tierLabel.string = LadderContent.t('ladder_demo_tag', { n: this._demoStep, total: 3 });
-            if (this._cornerMetaLabel) this._cornerMetaLabel.string = 'EXAMPLE';
+            if (this._tierLabel) this._tierLabel.string = `DEMO ${this._demoStep}/3`;
             const key = this._demoStep === 1 ? 'ladder_demo_1' : this._demoStep === 2 ? 'ladder_demo_foul' : 'ladder_demo_2';
             const title = LadderContent.t(key);
             if (title !== this._lastScoreText) {
@@ -1621,21 +1640,25 @@ export class LadderManager extends Component {
             if (sub !== this._lastStatusText) {
                 this._lastStatusText = sub;
                 this._statusLabel.string = sub;
-                this._statusLabel.color = SKETCH_INK;
+                this._statusLabel.color = new Color(216, 226, 240, 235);
                 this._lastLowTime = false;
             }
             return;
         }
 
-        if (this._tierLabel) {
-            const tierText = LadderContent.t('ladder_tier_line', { rank: this._tierIndex + 1, tier: this._tierName, streak: this._streak });
-            if (this._tierLabel.string !== tierText) this._tierLabel.string = tierText;
-        }
+        const isZh = LadderContent.t('ladder_your_turn').indexOf('你') >= 0;
+        const youPrefix = isZh ? '你' : 'You';
+        const pMult = this._playerMult > 1 ? ` ×${this._playerMult}` : '';
+        const aMult = this._aiMult > 1 ? ` ×${this._aiMult}` : '';
+        const leftText = `${youPrefix} ${this._playerScore}${pMult}`;
+        const rightText = `AI ${this._aiScore}${aMult}`;
 
-        const scoreText = LadderContent.t('ladder_score', { player: this._playerScore, ai: this._aiScore, pm: this._playerMult, am: this._aiMult });
-        if (scoreText !== this._lastScoreText) {
-            this._lastScoreText = scoreText;
-            this._scoreLabel.string = scoreText;
+        if (leftText !== this._lastScoreText) {
+            this._lastScoreText = leftText;
+            this._scoreLabel.string = leftText;
+        }
+        if (this._tierLabel && this._tierLabel.string !== rightText) {
+            this._tierLabel.string = rightText;
         }
 
         if (this._state === 'ended') {
@@ -1643,17 +1666,8 @@ export class LadderManager extends Component {
             return;
         }
 
-        const turn = this._currentSide === 'player' ? LadderContent.t('ladder_your_turn') : LadderContent.t('ladder_ai_turn');
         const time = Math.max(0, this._timeLeft);
-        const left = this._maxShots - this._shots;
-        const coinsText = LadderContent.t('ladder_coins_left', { n: this._liveCoins().length });
-        const shots = left <= 10 ? ` · ${LadderContent.t('ladder_shots_left', { n: left })}` : '';
-        if (this._cornerMetaLabel) {
-            const metaText = `${coinsText}${shots}`;
-            if (this._cornerMetaLabel.string !== metaText) this._cornerMetaLabel.string = metaText;
-        }
-        // Keep center status line crisp & scannable mid-shot: Turn + Timer only!
-        const statusText = `${turn} · ${time.toFixed(1)}s`;
+        const statusText = `${time.toFixed(1)}s`;
         if (statusText !== this._lastStatusText) {
             this._lastStatusText = statusText;
             this._statusLabel.string = statusText;
@@ -1661,7 +1675,9 @@ export class LadderManager extends Component {
         const low = time <= 3;
         if (low !== this._lastLowTime) {
             this._lastLowTime = low;
-            this._statusLabel.color = low ? new Color(204, 44, 38, 255) : SKETCH_INK;
+            this._statusLabel.color = low
+                ? new Color(242, 98, 88, 255)
+                : new Color(216, 226, 240, 235);
         }
     }
 

@@ -44,6 +44,7 @@ import { CoinMedallionFrame } from '../UI/CoinMedallionFrame';
 import { VaultProgress } from '../Meta/VaultProgress';
 import { ScMobileTheme } from '../UI/ScMobileTheme';
 import { DisasterBackdrop } from '../UI/DisasterBackdrop';
+import { ParallaxBackdrop } from '../UI/ParallaxBackdrop';
 import { AndroidBack } from '../UI/AndroidBack';
 import { LadderContent } from '../Ladder/LadderContent';
 import { isMilestone, winEarnsPull } from '../Ladder/LadderContentSchema';
@@ -177,8 +178,21 @@ export class GameScene extends Component {
         if (!ui || !canvasT || canvasT.height <= 0) return { top: 0, bottom: 0 };
         const H = canvasT.height;
         const tutorial = this.tutorialManager?.layoutNodes;
-        const topNodes = [ui.buttonBack?.node, ui.buttonMusicSwith?.node, ui.uiLevelPanel, ui.uiScorePanel, ui.labelCoinsLeft?.node, this._ladder?.hudNode, tutorial?.top];
-        const bottomNodes = [tutorial?.bottom];
+        const topNodes = [
+            ui.topHeaderNode,
+            ui.buttonBack?.node,
+            ui.buttonMusicSwith?.node,
+            ui.vibeNode,
+            LevelGuideHUD.buttonNode,
+            this._ladder?.hudNode,
+            this._ladder?.demoBtnNode,
+            tutorial?.top,
+        ];
+        const bottomNodes = [
+            tutorial?.bottom,
+            this._ladder?.passBtnNode,
+            ...(MechanicInteractHUD.instance?.hudButtons ?? []),
+        ];
         const extent = (n: Node | null | undefined, edge: 'top' | 'bottom'): number => {
             if (!n?.isValid) return 0;
             const t = n.getComponent(UITransform);
@@ -194,14 +208,16 @@ export class GameScene extends Component {
             if (n === tutorial?.top || n?.activeInHierarchy) top = Math.max(top, extent(n, 'top'));
         }
         let bottom = 0;
-        for (const n of bottomNodes) bottom = Math.max(bottom, extent(n, 'bottom'));
-        // Notch / home-indicator insets: HUD bands sit inside the safe area, so the
-        // table must clear the band *plus* the inset or rails slide under the Skip button.
+        for (const n of bottomNodes) {
+            if (n === tutorial?.bottom || n?.activeInHierarchy) bottom = Math.max(bottom, extent(n, 'bottom'));
+        }
+        // HUD widgets already include HudSafeArea.insets(); use Math.max so we never double-count notch/home insets,
+        // plus 12px breathing room so top HUD & bottom dock never touch the wooden frame.
         const inset = HudSafeArea.insets();
-        // Guarantee phone-safe vertical reserves so top HUD & bottom action dock never overlap the board rails.
+        const padPx = 12;
         return {
-            top: Math.max(0.15, (top + inset.top) / H),
-            bottom: Math.max(0.11, (bottom + inset.bottom) / H),
+            top: Math.max(0.08, (Math.max(top, inset.top) + padPx) / H),
+            bottom: Math.max(0.08, (Math.max(bottom, inset.bottom) + padPx) / H),
         };
     }
 
@@ -212,6 +228,9 @@ export class GameScene extends Component {
             ui?.buttonBack?.node,
             ui?.buttonMusicSwith?.node,
             ui?.vibeNode,
+            LevelGuideHUD.buttonNode,
+            this._ladder?.passBtnNode,
+            this._ladder?.demoBtnNode,
             ...(MechanicInteractHUD.instance?.hudButtons ?? []),
         ];
         for (const n of hudNodes) {
@@ -648,6 +667,7 @@ export class GameScene extends Component {
 
     private onGameStart(){
         this._hideRewardPopup();
+        this.uiManager.setLadderMode(GameScene.mode === GameMode.Ladder);
         this.uiManager.showPlayingHUD();
         if (this.tutorialManager) {
             this.tutorialManager.gameOver = false;
@@ -782,7 +802,18 @@ export class GameScene extends Component {
         this.gameLogic.gapWidth = this.tableController.gapWidth;
 
         // 绘制绿色桌面 + 围墙（含缺口）
+        this.tableController.wallThickness = Math.min(28, this.tableController.wallThickness || 28);
+        this.gameLogic.wallThickness = this.tableController.wallThickness;
         this.tableController.drawTable();
+        const fallbackWorld = this.tableController?.node?.parent ?? this.gameLogic?.node?.parent;
+        DisasterBackdrop.clear(fallbackWorld);
+        ParallaxBackdrop.show(
+            fallbackWorld,
+            ParallaxBackdrop.themeForStage(Math.max(1, this.level)),
+            this.tableController.tableWidth,
+            this.tableController.tableHeight,
+            this.tableController.wallThickness,
+        );
         const coinCount = 6;
         let coinPositions = this.roundManager.newRound(
             this.tableController.tableWidth,
@@ -860,9 +891,10 @@ export class GameScene extends Component {
         gl.enablePowerAimFeedback = true;
 
         // 封闭桌面：天梯硬币只在桌内运动，不会掉出缺口。
-        // Portrait 9:16 gameplay frame for Ladder Mode (vertical Carrom tabletop)
+        // Portrait 9:16 gameplay frame for Ladder Mode with slim 28px walnut rails
         this.tableController.tableWidth = 720;
         this.tableController.tableHeight = 1040;
+        this.tableController.wallThickness = 28;
         this.tableController.gaps = [];
         this.tableController.gapWidth = 0;
         gl.tableWidth = this.tableController.tableWidth;
@@ -1185,8 +1217,8 @@ export class GameScene extends Component {
         this.gameLogic.tableWidth = pData.width;
         this.gameLogic.tableHeight = pData.height;
 
-        // 围墙厚度
-        const wallThickness = pData.wall.thickness;
+        // Slim 28px walnut frame (keeps physics wall bounds & corner pockets strictly synced)
+        const wallThickness = Math.min(28, pData.wall.thickness || 28);
         this.tableController.wallThickness = wallThickness;
         this.gameLogic.wallThickness = wallThickness;
         this.tableController.gaps = [];
@@ -1195,6 +1227,17 @@ export class GameScene extends Component {
         this.gameLogic.gapWidth = 0;
 
         this.tableController.drawTable();
+
+        // Multi-layer clipped parallax arena background (River 1-4 -> Desert 5-8 -> Sunset 9-12)
+        const stageForTheme = Math.max(1, this._levelIndex + 1);
+        const worldParent = this.tableController?.node?.parent ?? this.gameLogic?.node?.parent;
+        ParallaxBackdrop.show(
+            worldParent,
+            ParallaxBackdrop.themeForStage(stageForTheme),
+            pData.width,
+            pData.height,
+            wallThickness,
+        );
 
         const sync = this.gameLogic.getComponent(AssetSyncManager)
             ?? this.gameLogic.addComponent(AssetSyncManager);
@@ -1343,8 +1386,8 @@ export class GameScene extends Component {
             const uiCanvas = director.getScene()?.getChildByName('UICanvas');
             MechanicInteractHUD.showForStage(uiCanvas);
             MechanicInteractHUD.instance?.setShotBudget(0, this.gameLogic.shotBudget);
+            this._fitCamera(true);
             const focusCoin = spawnedCoins[1] ?? spawnedCoins[0] ?? null;
-            LevelPovCamera.instance?.captureBase();
             LevelPovCamera.instance?.playStageIntro(
                 focusCoin?.position.x ?? 0,
                 focusCoin?.position.y ?? 0,

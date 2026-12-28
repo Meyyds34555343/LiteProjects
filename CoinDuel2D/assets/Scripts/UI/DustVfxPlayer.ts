@@ -1,4 +1,4 @@
-import { Color, Component, Node, Rect, Size, Sprite, SpriteFrame, UITransform, Vec3, _decorator } from 'cc';
+import { Color, Component, Graphics, Node, Rect, Size, Sprite, SpriteFrame, UITransform, Vec3, _decorator } from 'cc';
 import { KidArt } from './KidArt';
 
 const { ccclass } = _decorator;
@@ -12,53 +12,73 @@ interface SheetSpec {
     rows: number;
 }
 
-const SHEET_CONCENTRIC: SheetSpec = { path: 'textures/vfx/speed_concentric_5x2', cols: 5, rows: 2 };
 const SHEET_PARALLEL: SheetSpec = { path: 'textures/vfx/speed_parallel_5x2', cols: 5, rows: 2 };
-const SHEET_RADIAL: SheetSpec = { path: 'textures/vfx/speed_radial_5x2', cols: 5, rows: 2 };
 
-@ccclass('DustOneShotRunner')
-class DustOneShotRunner extends Component {
-    private _frames: SpriteFrame[] = [];
-    private _sprite: Sprite | null = null;
+@ccclass('DustLaunchBurstRunner')
+class DustLaunchBurstRunner extends Component {
+    private _gfx: Graphics | null = null;
     private _elapsed = 0;
-    private _idx = 0;
-    private _stepDt = FRAME_DT;
+    private _dur = 0.26;
     private _onDone: ((node: Node) => void) | null = null;
 
-    public init(frames: SpriteFrame[], sprite: Sprite, stepDt = FRAME_DT, onDone?: (node: Node) => void): void {
-        this._frames = frames;
-        this._sprite = sprite;
+    public init(gfx: Graphics, dur = 0.26, onDone?: (node: Node) => void): void {
+        this._gfx = gfx;
         this._elapsed = 0;
-        this._idx = 0;
-        this._stepDt = stepDt;
+        this._dur = dur;
         this._onDone = onDone ?? null;
-        if (frames.length > 0) sprite.spriteFrame = frames[0];
+        this._render(0);
+    }
+
+    private _render(t01: number): void {
+        const g = this._gfx;
+        if (!g?.isValid) return;
+        g.clear();
+        const ease = 1 - Math.pow(1 - t01, 2.4);
+        const fade = Math.max(0, 1 - t01);
+        const ringR = 24 + ease * 58;
+
+        // Expanding circular shockwave ring (zero square clipping)
+        g.strokeColor = new Color(255, 245, 210, Math.round(fade * 210));
+        g.lineWidth = Math.max(1, 3.6 * fade);
+        g.circle(0, 0, ringR);
+        g.stroke();
+
+        // 12 tapered radial starburst rays inside a pure circular envelope
+        const rayCount = 12;
+        const innerR = 20 + ease * 26;
+        const outerBase = 36 + ease * 46;
+        g.fillColor = new Color(255, 232, 130, Math.round(fade * 200));
+        for (let i = 0; i < rayCount; i++) {
+            const ang = (i / rayCount) * Math.PI * 2;
+            const lenMul = (i % 2 === 0) ? 1.0 : 0.72;
+            const outerR = innerR + (outerBase - innerR) * lenMul;
+            const halfW = 0.065 * fade;
+            g.moveTo(Math.cos(ang - halfW) * innerR, Math.sin(ang - halfW) * innerR);
+            g.lineTo(Math.cos(ang) * outerR, Math.sin(ang) * outerR);
+            g.lineTo(Math.cos(ang + halfW) * innerR, Math.sin(ang + halfW) * innerR);
+            g.close();
+            g.fill();
+        }
     }
 
     update(dt: number): void {
-        if (!this._sprite || this._frames.length === 0) {
-            if (this._onDone) this._onDone(this.node);
-            else this.node.destroy();
-            return;
-        }
         this._elapsed += dt;
-        const nextIdx = Math.floor(this._elapsed / this._stepDt);
-        if (nextIdx >= this._frames.length) {
+        const t01 = Math.min(1, this._elapsed / this._dur);
+        if (t01 >= 1) {
+            this._gfx?.clear();
             if (this._onDone) this._onDone(this.node);
             else this.node.destroy();
             return;
         }
-        if (nextIdx !== this._idx) {
-            this._idx = nextIdx;
-            this._sprite.spriteFrame = this._frames[this._idx];
-        }
+        this._render(t01);
     }
 }
 
 /**
- * Plays the user's Speed Lines VFX pack (packed 5x2 sheets):
- * - Dragging: `speed_concentric_5x2` (switches to `speed_radial_5x2` at high charge).
- * - Launch release: quick `speed_radial_5x2` burst.
+ * Renders circular, unclipped drag/launch speed VFX + flying parallel speed lines:
+ * - Dragging: procedural circular concentric ripples (plus tapered golden starburst rays at high charge)
+ *   so there is never a hard square sprite-sheet cell edge around the coin.
+ * - Launch release: crisp procedural circular radial burst.
  * - While coins are flying: `speed_parallel_5x2` oriented along velocity behind the coin.
  */
 export class DustVfxPlayer {
@@ -102,11 +122,9 @@ export class DustVfxPlayer {
         });
     }
 
-    /** Preload all 3 Speed Lines sprite sheets so the first drag/launch has zero delay. */
+    /** Preload the flying speed-line sprite sheet so the first launch has zero delay. */
     public static preload(): void {
-        DustVfxPlayer._loadSliced(SHEET_CONCENTRIC, () => {});
         DustVfxPlayer._loadSliced(SHEET_PARALLEL, () => {});
-        DustVfxPlayer._loadSliced(SHEET_RADIAL, () => {});
     }
 
     /** Kept as no-op (user requested VFX only on drag and while coins are flying). */
@@ -114,7 +132,7 @@ export class DustVfxPlayer {
         /* intentionally disabled: VFX plays only while dragging and flying */
     }
 
-    /** Spawn a crisp radial speed-line burst when a coin is released. */
+    /** Spawn a crisp circular radial starburst when a coin is released (no square tile clipping). */
     public static spawnLaunchBlast(
         parent: Node | null,
         pos: Vec3 | { x: number; y: number },
@@ -126,53 +144,47 @@ export class DustVfxPlayer {
         const x = pos.x;
         const y = pos.y;
         const angleDeg = Math.atan2(velY, velX) * (180 / Math.PI);
-        DustVfxPlayer._loadSliced(SHEET_RADIAL, (frames) => {
-            if (!parent.isValid || frames.length < 5) return;
-            let node: Node | null = null;
-            while (DustVfxPlayer._burstPool.length > 0) {
-                const cand = DustVfxPlayer._burstPool.pop()!;
-                if (cand?.isValid) { node = cand; break; }
-            }
-            if (!node) {
-                node = new Node('SpeedLaunchBurst');
-                node.addComponent(UITransform).setContentSize(148, 148);
-                const spNew = node.addComponent(Sprite);
-                spNew.sizeMode = Sprite.SizeMode.CUSTOM;
-                spNew.type = Sprite.Type.SIMPLE;
-                node.addComponent(DustOneShotRunner);
-            }
-            node.layer = parent.layer;
-            if (node.parent !== parent) parent.addChild(node);
-            node.active = true;
-            node.setPosition(x, y, 0);
-            node.angle = angleDeg;
-            node.setScale(scale, scale, 1);
+        let node: Node | null = null;
+        while (DustVfxPlayer._burstPool.length > 0) {
+            const cand = DustVfxPlayer._burstPool.pop()!;
+            if (cand?.isValid) { node = cand; break; }
+        }
+        if (!node) {
+            node = new Node('SpeedLaunchBurst');
+            node.addComponent(UITransform).setContentSize(180, 180);
+            node.addComponent(Graphics);
+            node.addComponent(DustLaunchBurstRunner);
+        }
+        node.layer = parent.layer;
+        if (node.parent !== parent) parent.addChild(node);
+        node.active = true;
+        node.setPosition(x, y, 0);
+        node.angle = angleDeg;
+        node.setScale(scale, scale, 1);
 
-            const sp = node.getComponent(Sprite)!;
-            sp.color = new Color(255, 245, 210, 235);
-            const runner = node.getComponent(DustOneShotRunner)!;
-            runner.init(frames.slice(0, 5), sp, 0.065, (doneNode) => {
-                if (!doneNode?.isValid) return;
-                doneNode.active = false;
-                doneNode.removeFromParent();
-                if (DustVfxPlayer._burstPool.length < 10) DustVfxPlayer._burstPool.push(doneNode);
-                else doneNode.destroy();
-            });
+        const gfx = node.getComponent(Graphics)!;
+        const runner = node.getComponent(DustLaunchBurstRunner)!;
+        runner.init(gfx, 0.26, (doneNode) => {
+            if (!doneNode?.isValid) return;
+            doneNode.active = false;
+            doneNode.removeFromParent();
+            if (DustVfxPlayer._burstPool.length < 10) DustVfxPlayer._burstPool.push(doneNode);
+            else doneNode.destroy();
         });
     }
 
-    /** Looping Concentric (or Radial at high charge) speed lines around a charging coin while dragging. */
+    /**
+     * Smooth circular concentric ripples (and tapered golden starburst rays at high charge)
+     * around a charging coin while dragging. Drawn procedurally so there is never a hard square box edge.
+     */
     public static updateDragSwirl(coin: Node, active: boolean, power01: number, dt: number): void {
         if (!coin?.isValid) return;
         let n = coin.getChildByName('DragDustVfx');
         if (!active) {
-            if (n?.isValid) n.active = false;
-            return;
-        }
-        const spec = power01 >= 0.65 ? SHEET_RADIAL : SHEET_CONCENTRIC;
-        const frames = DustVfxPlayer._slicedCache.get(spec.path);
-        if (!frames || frames.length === 0) {
-            DustVfxPlayer._loadSliced(spec, () => {});
+            if (n?.isValid) {
+                n.getComponent(Graphics)?.clear();
+                n.active = false;
+            }
             return;
         }
         if (!n) {
@@ -180,24 +192,62 @@ export class DustVfxPlayer {
             n.layer = coin.layer;
             coin.addChild(n);
             n.setSiblingIndex(0);
-            n.addComponent(UITransform).setContentSize(136, 136);
-            const sp = n.addComponent(Sprite);
-            sp.sizeMode = Sprite.SizeMode.CUSTOM;
-            sp.type = Sprite.Type.SIMPLE;
+            n.addComponent(UITransform).setContentSize(200, 200);
+            n.addComponent(Graphics);
+        } else {
+            const staleSprite = n.getComponent(Sprite);
+            if (staleSprite) staleSprite.destroy();
         }
         n.active = true;
+        n.setScale(1, 1, 1);
+        const g = n.getComponent(Graphics) ?? n.addComponent(Graphics);
+        const ut = coin.getComponent(UITransform);
+        const r = Math.max(18, ut ? Math.min(ut.width, ut.height) / 2 : 32);
+
         const state = n as unknown as { __dustT?: number };
-        state.__dustT = (state.__dustT ?? 0) + dt;
-        const frameIdx = Math.floor(state.__dustT / FRAME_DT) % frames.length;
-        const sp = n.getComponent(Sprite);
-        if (sp) {
-            sp.spriteFrame = frames[frameIdx];
-            sp.color = power01 >= 0.65
-                ? new Color(255, 224, 96, 235)
-                : new Color(220, 240, 255, 210);
+        state.__dustT = (state.__dustT ?? 0) + Math.min(dt, 0.05);
+        const t = state.__dustT;
+        const p = Math.max(0, Math.min(1, power01));
+        const highCharge = p >= 0.65;
+
+        g.clear();
+
+        // 1. Staggered circular concentric ripple rings (smoothly fade in and out, 100% round)
+        const ringCount = 3;
+        const speed = highCharge ? 2.3 : 1.65;
+        for (let i = 0; i < ringCount; i++) {
+            const phase = (t * speed + i / ringCount) % 1;
+            const ringR = r * (1.06 + phase * (0.62 + p * 0.42));
+            const alpha = Math.round(Math.sin(phase * Math.PI) * (highCharge ? 155 : 120));
+            if (alpha <= 2) continue;
+            g.strokeColor = highCharge
+                ? new Color(255, 224, 96, alpha)
+                : new Color(210, 238, 255, alpha);
+            g.lineWidth = (1 - phase) * 2.4 + 0.8;
+            g.circle(0, 0, ringR);
+            g.stroke();
         }
-        const s = 0.85 + power01 * 0.45;
-        n.setScale(s, s, 1);
+
+        // 2. At high charge, add tapered golden starburst rays inside a clean circular envelope
+        if (highCharge) {
+            const chargeK = Math.min(1, (p - 0.65) / 0.35);
+            const rayCount = 14;
+            const rot = t * 1.35;
+            for (let i = 0; i < rayCount; i++) {
+                const ang = rot + (i / rayCount) * Math.PI * 2;
+                const pulse = 0.5 + 0.5 * Math.sin(t * 8.5 + i * 2.1);
+                const innerR = r * 1.12;
+                const outerR = r * (1.42 + chargeK * 0.34 + pulse * 0.22);
+                const halfW = 0.048 + pulse * 0.022;
+                const alpha = Math.round((65 + pulse * 90) * (0.55 + 0.45 * chargeK));
+                g.fillColor = new Color(255, 228, 108, alpha);
+                g.moveTo(Math.cos(ang - halfW) * innerR, Math.sin(ang - halfW) * innerR);
+                g.lineTo(Math.cos(ang) * outerR, Math.sin(ang) * outerR);
+                g.lineTo(Math.cos(ang + halfW) * innerR, Math.sin(ang + halfW) * innerR);
+                g.close();
+                g.fill();
+            }
+        }
     }
 
     /** Looping Parallel H speed lines streaming behind fast-moving coins while flying. */

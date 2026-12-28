@@ -1,4 +1,4 @@
-import { _decorator, Color, Component, Node, Rect, Size, Sprite, SpriteFrame, Tween, tween, UIOpacity, UITransform, Vec3 } from 'cc';
+import { _decorator, Color, Component, Graphics, Node, Sprite, Tween, tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import { KidArt } from './KidArt';
 
 const { ccclass } = _decorator;
@@ -16,8 +16,6 @@ const ART: Record<string, string> = {
 };
 
 const VOLCANO_BG_PATH = 'textures/vfx/volcano_bg';
-const VOLCANO_VFX_SHEET = { path: 'textures/vfx/dust_hit_3x3', cols: 3, rows: 3 };
-const VFX_FRAME_DT = 0.1; // 10 FPS authentic flipbook feel
 
 interface Placement {
     id: string;
@@ -30,31 +28,46 @@ interface Placement {
     opacity?: number;
 }
 
-interface ActiveSpriteVfx {
-    node: Node;
-    sprite: Sprite;
-    followCoin: Node | null;
-    elapsed: number;
-    idx: number;
+interface ShockwaveRing {
+    x: number;
+    y: number;
+    r0: number;
+    r1: number;
+    life: number;
+    maxLife: number;
+}
+
+interface EmberSpark {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    r: number;
+    life: number;
+    maxLife: number;
+    gold: boolean;
 }
 
 /**
- * Interactive Disaster Backdrop for Ladder Mode:
- *  - Uses the user's exact volcano background image (`textures/vfx/volcano_bg`) directly on the tabletop.
- *  - Whenever any coin sits on or flies above either volcano crater/plume, plays the user's
- *    uploaded VFX sprite sheet (`textures/vfx/dust_hit_3x3`, 3x3 @ 10 FPS) right over the coin!
+ * Interactive Disaster Backdrop for Ladder Mode (Clubhouse Games / Alto's Odyssey inspired):
+ *  - Renders `volcano_bg` seamlessly blended into a matte dark-stone tabletop with soft warm
+ *    atmospheric lighting radiating from the volcano (no harsh black horizontal split).
+ *  - When any coin sits on or slides above either volcano, triggers a snappy 0.25s radial
+ *    shockwave ring + 6-8 small glowing ember sparks above CoinGroup so coins stay 100% readable.
  *  - Purely visual/interactive VFX — never alters coin physics or rules.
  */
 @ccclass('DisasterBackdrop')
 export class DisasterBackdrop extends Component {
-    private static _vfxFramesCache: SpriteFrame[] | null = null;
-    private static _vfxLoading = false;
-
     private _items: Node[] = [];
     private _bgSpriteNode: Node | null = null;
+    private _floorBlendNode: Node | null = null;
     private _vfxLayerNode: Node | null = null;
-    private _activeVfx: ActiveSpriteVfx[] = [];
+    private _vfxGfx: Graphics | null = null;
+
+    private _rings: ShockwaveRing[] = [];
+    private _sparks: EmberSpark[] = [];
     private _coinCooldown = new Map<Node, number>();
+    private _time = 0;
 
     private _hasVolcano = false;
     private _tableW = 720;
@@ -101,6 +114,7 @@ export class DisasterBackdrop extends Component {
 
     protected update(dt: number): void {
         const safeDt = Math.min(dt, 0.05);
+        this._time += safeDt;
         this._syncOrder();
         if (!this._hasVolcano) return;
         this._updateCoinVolcanoVfx(safeDt);
@@ -167,15 +181,14 @@ export class DisasterBackdrop extends Component {
 
         if (this._bgSpriteNode?.isValid) this._bgSpriteNode.destroy();
         this._bgSpriteNode = null;
-
-        for (const v of this._activeVfx) {
-            if (v.node?.isValid) v.node.destroy();
-        }
-        this._activeVfx.length = 0;
-
+        if (this._floorBlendNode?.isValid) this._floorBlendNode.destroy();
+        this._floorBlendNode = null;
         if (this._vfxLayerNode?.isValid) this._vfxLayerNode.destroy();
         this._vfxLayerNode = null;
+        this._vfxGfx = null;
 
+        this._rings.length = 0;
+        this._sparks.length = 0;
         this._coinCooldown.clear();
         this._hasVolcano = false;
     }
@@ -187,19 +200,19 @@ export class DisasterBackdrop extends Component {
         const hh = this._tableH * 0.5;
 
         if (set.has('dragon')) {
-            out.push({ id: 'dragon', x: -hw * 0.38, y: hh * 0.66, w: 260, h: 82, angle: -8, opacity: 145 });
+            out.push({ id: 'dragon', x: -hw * 0.38, y: hh * 0.66, w: 240, h: 76, angle: -8, opacity: 120 });
         }
         if (set.has('meteor')) {
-            out.push({ id: 'meteor', x: hw * 0.48, y: hh * 0.58, w: 155, h: 155, angle: -6, opacity: 138 });
+            out.push({ id: 'meteor', x: hw * 0.48, y: hh * 0.58, w: 140, h: 140, angle: -6, opacity: 118 });
         }
         if (set.has('tornado')) {
-            out.push({ id: 'tornado', x: hw * 0.62, y: -hh * 0.08, w: 165, h: 195, angle: 5, opacity: 138 });
+            out.push({ id: 'tornado', x: hw * 0.62, y: -hh * 0.08, w: 150, h: 180, angle: 5, opacity: 118 });
         }
         if (set.has('tsunami')) {
-            out.push({ id: 'tsunami', x: -hw * 0.58, y: hh * 0.12, w: 180, h: 150, angle: -4, opacity: 135 });
+            out.push({ id: 'tsunami', x: -hw * 0.58, y: hh * 0.12, w: 165, h: 140, angle: -4, opacity: 115 });
         }
         if (set.has('storm')) {
-            out.push({ id: 'storm', x: hw * 0.55, y: hh * 0.68, w: 140, h: 140, angle: -3, opacity: 135 });
+            out.push({ id: 'storm', x: hw * 0.55, y: hh * 0.68, w: 128, h: 128, angle: -3, opacity: 115 });
         }
         return out;
     }
@@ -209,8 +222,7 @@ export class DisasterBackdrop extends Component {
         this._hasVolcano = ids.includes('volcano');
 
         if (this._hasVolcano) {
-            this._setupExactVolcanoBackground();
-            DisasterBackdrop._preloadVfxSheet();
+            this._setupBlendedVolcanoArena();
         }
 
         const placements = this._expandPlacements(ids);
@@ -226,7 +238,7 @@ export class DisasterBackdrop extends Component {
             const op = n.addComponent(UIOpacity);
             op.opacity = 0;
             this._items.push(n);
-            const targetOpacity = p.opacity ?? 150;
+            const targetOpacity = p.opacity ?? 120;
             KidArt.loadFrame(ART[p.id], (sf) => {
                 if (!n.isValid || !sf) return;
                 const sp = n.addComponent(Sprite);
@@ -238,8 +250,11 @@ export class DisasterBackdrop extends Component {
         });
     }
 
-    /** Load and display the user's exact volcano background image filling the tabletop. */
-    private _setupExactVolcanoBackground(): void {
+    /**
+     * Render `volcano_bg` softly blended into a unified matte dark-stone tabletop with warm
+     * atmospheric falloff radiating from the volcano (eliminates the sharp black horizontal cutoff).
+     */
+    private _setupBlendedVolcanoArena(): void {
         const parent = this.node.parent;
         const worldLayer = parent?.getChildByName('CoinGroup')?.layer ?? parent?.getChildByName('TableGreen')?.layer ?? this.node.layer ?? 1;
         this.node.layer = worldLayer;
@@ -258,6 +273,42 @@ export class DisasterBackdrop extends Component {
             sp.spriteFrame = sf;
         });
 
+        // Smooth dark-stone atmospheric floor blend + warm volcano lighting falloff
+        const blend = new Node('VolcanoFloorBlend');
+        blend.layer = worldLayer;
+        this.node.addChild(blend);
+        blend.setPosition(0, 0, 0);
+        blend.addComponent(UITransform).setContentSize(this._tableW, this._tableH);
+        const g = blend.addComponent(Graphics);
+        this._floorBlendNode = blend;
+
+        const hw = this._tableW * 0.5;
+        const hh = this._tableH * 0.5;
+
+        // Soft layered atmospheric dusk wash that unifies the sharp horizon seam into dark matte stone
+        const bands = 14;
+        const seamY = -this._tableH * 0.15;
+        for (let b = 0; b < bands; b++) {
+            const frac = b / (bands - 1);
+            const y0 = seamY + 95 - frac * (hh + seamY + 95);
+            const bandH = (hh + seamY + 95) / bands + 2;
+            const alpha = Math.round(14 + Math.sin(Math.min(1, frac * 1.35) * Math.PI * 0.5) * 98);
+            g.fillColor = new Color(24, 28, 36, alpha);
+            g.rect(-hw, y0 - bandH, this._tableW, bandH);
+            g.fill();
+        }
+
+        // Subtle warm ambient lighting radiating gently from the left erupting volcano across the floor
+        const vx = -this._tableW * 0.29;
+        const vy = -this._tableH * 0.10;
+        g.fillColor = new Color(255, 112, 46, 20);
+        g.ellipse(vx, vy, 260, 210);
+        g.fill();
+        g.fillColor = new Color(255, 162, 68, 16);
+        g.ellipse(vx, vy + 20, 145, 125);
+        g.fill();
+
+        // Crisp 0.25s shockwave + ember spark VFX layer above CoinGroup
         if (parent?.isValid) {
             let vfxLayer = parent.getChildByName('VolcanoCoinVfxLayer');
             if (!vfxLayer) {
@@ -269,136 +320,114 @@ export class DisasterBackdrop extends Component {
                 vfxLayer.layer = worldLayer;
             }
             this._vfxLayerNode = vfxLayer;
+            this._vfxGfx = vfxLayer.getComponent(Graphics) ?? vfxLayer.addComponent(Graphics);
             this._syncOrder();
         }
     }
 
-    /** Slice and cache the user's uploaded 3x3 VFX sprite sheet once. */
-    private static _preloadVfxSheet(): void {
-        if (DisasterBackdrop._vfxFramesCache || DisasterBackdrop._vfxLoading) return;
-        DisasterBackdrop._vfxLoading = true;
-        KidArt.loadFrame(VOLCANO_VFX_SHEET.path, (base) => {
-            DisasterBackdrop._vfxLoading = false;
-            if (!base || !base.texture) return;
-            const tex = base.texture;
-            const tw = tex.width || base.rect.width || 1024;
-            const th = tex.height || base.rect.height || 1024;
-            const cw = Math.floor(tw / VOLCANO_VFX_SHEET.cols);
-            const ch = Math.floor(th / VOLCANO_VFX_SHEET.rows);
-            const frames: SpriteFrame[] = [];
-            for (let r = 0; r < VOLCANO_VFX_SHEET.rows; r++) {
-                for (let c = 0; c < VOLCANO_VFX_SHEET.cols; c++) {
-                    const sf = new SpriteFrame();
-                    sf.texture = tex;
-                    sf.rect = new Rect(c * cw, r * ch, cw, ch);
-                    sf.originalSize = new Size(cw, ch);
-                    frames.push(sf);
-                }
-            }
-            DisasterBackdrop._vfxFramesCache = frames;
-        });
-    }
-
     /** Check if a table-local point `(x, y)` is on or above either volcano in `volcano_bg.png`. */
     private _isOverVolcano(x: number, y: number): boolean {
-        // In volcano_bg.png (720x1040):
-        // Left erupting volcano centered at x ≈ -29% of tableW (-209px), crater y ≈ -10% (-100px)
-        // Right volcano centered at x ≈ +31% of tableW (+223px), crater y ≈ -10% (-100px)
         const leftX = -this._tableW * 0.29;
         const rightX = this._tableW * 0.31;
-        const halfZoneX = this._tableW * 0.16; // ~115px around each volcano crater/plume
-        const minY = -this._tableH * 0.22;     // volcano base horizon
-        const maxY = this._tableH * 0.16;      // above the flame plume
-
+        const halfZoneX = this._tableW * 0.15;
+        const minY = -this._tableH * 0.20;
+        const maxY = this._tableH * 0.14;
         if (y < minY || y > maxY) return false;
         return Math.abs(x - leftX) <= halfZoneX || Math.abs(x - rightX) <= halfZoneX;
     }
 
-    /** Spawn & step the user's 3x3 sprite-sheet VFX over any coin positioned on/above a volcano. */
+    /** Spawn & render lightweight 0.25s radial shockwave rings + 6-8 glowing ember sparks. */
     private _updateCoinVolcanoVfx(dt: number): void {
-        const frames = DisasterBackdrop._vfxFramesCache;
-        const vfxLayer = this._vfxLayerNode;
+        const g = this._vfxGfx;
+        if (!g?.isValid) return;
 
-        // 1. Step active sprite VFX instances (follow their coin while playing at 10 FPS)
-        for (let i = this._activeVfx.length - 1; i >= 0; i--) {
-            const v = this._activeVfx[i];
-            if (!v.node.isValid || !v.sprite.isValid || !frames || frames.length === 0) {
-                if (v.node?.isValid) v.node.destroy();
-                this._activeVfx.splice(i, 1);
-                continue;
-            }
-            if (v.followCoin?.isValid && v.followCoin.active) {
-                v.node.setPosition(v.followCoin.position.x, v.followCoin.position.y + 10, 0);
-            }
-            v.elapsed += dt;
-            const nextIdx = Math.floor(v.elapsed / VFX_FRAME_DT);
-            if (nextIdx >= frames.length) {
-                v.node.destroy();
-                this._activeVfx.splice(i, 1);
-                continue;
-            }
-            if (nextIdx !== v.idx) {
-                v.idx = nextIdx;
-                v.sprite.spriteFrame = frames[nextIdx];
-            }
-        }
-
-        if (!frames || frames.length === 0 || !vfxLayer?.isValid) return;
-
-        // 2. Tick per-coin spawn cooldowns and trigger VFX on coins over either volcano
+        // 1. Check active coins over either volcano and spawn snappy 0.25s shockwave + sparks
         const parent = this.node.parent;
         const coinGroup = parent?.getChildByName('CoinGroup');
-        if (!coinGroup?.isValid) return;
+        if (coinGroup?.isValid) {
+            const seen = new Set<Node>();
+            for (const child of coinGroup.children) {
+                if (!child?.isValid || !child.active) continue;
+                const ut = child.getComponent(UITransform);
+                if (!ut || ut.width > 180) continue;
+                seen.add(child);
 
-        const seen = new Set<Node>();
-        for (const child of coinGroup.children) {
-            if (!child?.isValid || !child.active) continue;
-            // Skip non-coin overlay nodes (coins have a UITransform size around 50-100px, not 720x1040)
-            const ut = child.getComponent(UITransform);
-            if (!ut || ut.width > 180) continue;
-            seen.add(child);
+                let cd = (this._coinCooldown.get(child) ?? 0) - dt;
+                if (cd < 0) cd = 0;
 
-            let cd = (this._coinCooldown.get(child) ?? 0) - dt;
-            if (cd < 0) cd = 0;
-
-            if (this._isOverVolcano(child.position.x, child.position.y) && cd <= 0 && this._activeVfx.length < 12) {
-                this._spawnCoinSpriteVfx(child, frames, vfxLayer);
-                cd = 0.55; // smooth rhythmic bursts while coin stays over volcano
+                if (this._isOverVolcano(child.position.x, child.position.y) && cd <= 0) {
+                    this._spawnShockwaveAndSparks(child.position.x, child.position.y);
+                    cd = 0.65;
+                }
+                this._coinCooldown.set(child, cd);
             }
-            this._coinCooldown.set(child, cd);
+            for (const k of Array.from(this._coinCooldown.keys())) {
+                if (!seen.has(k) || !k.isValid) this._coinCooldown.delete(k);
+            }
         }
 
-        for (const k of Array.from(this._coinCooldown.keys())) {
-            if (!seen.has(k) || !k.isValid) this._coinCooldown.delete(k);
+        // 2. Render active shockwaves & sparks cleanly (0.25s crisp lifetime, never obscures coins!)
+        g.clear();
+
+        for (let i = this._rings.length - 1; i >= 0; i--) {
+            const ring = this._rings[i];
+            ring.life += dt;
+            if (ring.life >= ring.maxLife) {
+                this._rings.splice(i, 1);
+                continue;
+            }
+            const t = ring.life / ring.maxLife;
+            const easeOut = 1 - (1 - t) * (1 - t);
+            const r = ring.r0 + (ring.r1 - ring.r0) * easeOut;
+            const alpha = Math.round((1 - t) * 215);
+            g.strokeColor = new Color(255, 198, 92, alpha);
+            g.lineWidth = Math.max(1.0, (1 - t) * 3.0);
+            g.circle(ring.x, ring.y, r);
+            g.stroke();
+        }
+
+        for (let i = this._sparks.length - 1; i >= 0; i--) {
+            const s = this._sparks[i];
+            s.life += dt;
+            if (s.life >= s.maxLife) {
+                this._sparks.splice(i, 1);
+                continue;
+            }
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.vx *= 0.92;
+            s.vy *= 0.92;
+            const k = 1 - s.life / s.maxLife;
+            g.fillColor = s.gold
+                ? new Color(255, 226, 118, Math.round(235 * k))
+                : new Color(255, 126, 54, Math.round(220 * k));
+            g.circle(s.x, s.y, Math.max(1.2, s.r * k));
+            g.fill();
         }
     }
 
-    private _spawnCoinSpriteVfx(coin: Node, frames: SpriteFrame[], vfxLayer: Node): void {
-        const node = new Node('VolcanoCoinVfx');
-        node.layer = vfxLayer.layer;
-        vfxLayer.addChild(node);
-        node.setPosition(coin.position.x, coin.position.y + 10, 0);
-        // Randomize rotation & horizontal flip so repeated bursts never look identical
-        node.angle = Math.random() * 360;
-        node.setScale(Math.random() < 0.5 ? -1 : 1, 1, 1);
-
-        const ut = node.addComponent(UITransform);
-        ut.setContentSize(148, 148);
-        const sp = node.addComponent(Sprite);
-        sp.sizeMode = Sprite.SizeMode.CUSTOM;
-        sp.color = new Color(255, 185, 95, 245); // warm fiery tint on the user's burst sheet
-        sp.spriteFrame = frames[0];
-
-        this._activeVfx.push({
-            node,
-            sprite: sp,
-            followCoin: coin,
-            elapsed: 0,
-            idx: 0,
-        });
+    private _spawnShockwaveAndSparks(x: number, y: number): void {
+        if (this._rings.length < 10) {
+            this._rings.push({ x, y, r0: 28, r1: 68, life: 0, maxLife: 0.25 });
+        }
+        const count = 7;
+        for (let i = 0; i < count && this._sparks.length < 48; i++) {
+            const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+            const spd = 110 + Math.random() * 95;
+            this._sparks.push({
+                x: x + Math.cos(ang) * 22,
+                y: y + Math.sin(ang) * 22,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd + 25,
+                r: 2.6 + Math.random() * 2.2,
+                life: 0,
+                maxLife: 0.22 + Math.random() * 0.08,
+                gold: i % 2 === 0,
+            });
+        }
     }
 
-    /** Gentle per-type idle loop for non-volcano crayon scenery. */
+    /** Gentle per-type idle loop for non-volcano scenery. */
     private _idle(n: Node, p: Placement, i: number): void {
         const base = new Vec3(p.x, p.y, 0);
         const sx = p.flipX ? -1 : 1;

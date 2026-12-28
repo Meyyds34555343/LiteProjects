@@ -10,6 +10,7 @@ import { UITips } from './UI/UITips';
 import { MemeRewardPopup } from './UI/MemeRewardPopup';
 import { TargetIndicator } from './Effects/TargetIndicator';
 import { Haptics } from './UI/Haptics';
+import { HudSafeArea } from './UI/HudSafeArea';
 import { Graphics, Widget } from 'cc';
 import { ScMobileTheme } from './UI/ScMobileTheme';
 import { SpringMotion, SpringMotionDriver } from './UI/SpringMotion';
@@ -49,11 +50,37 @@ export class UIManager extends Component {
 
     public onBack:()=>void;
     private _shownScore = 0;
+    private _shownLevel = 1;
+    private _shownCoinsLeft = 0;
+    private _shownMult = 1;
+    private _isLadderMode = false;
+    private _topHeader: Node | null = null;
+    private _hdrLevelLbl: Label | null = null;
+    private _hdrScoreLbl: Label | null = null;
+    private _hdrLeftLbl: Label | null = null;
+
+    public get topHeaderNode(): Node | null {
+        return this._topHeader;
+    }
+
+    public setLadderMode(isLadder: boolean): void {
+        this._isLadderMode = isLadder;
+        if (this._topHeader?.isValid) {
+            this._topHeader.active = !isLadder;
+        }
+    }
 
     /** 音乐开关图标（Resources 下的 SpriteFrame 子资源路径） */
     private static readonly MUSIC_ON_ICON = 'textures/btn_music_on/spriteFrame';
     private static readonly MUSIC_OFF_ICON = 'textures/btn_music_off/spriteFrame';
     private _musicOn: boolean = true;
+
+    protected onLoad(): void {
+        if (this.uiLevelPanel?.isValid) this.uiLevelPanel.active = false;
+        if (this.uiScorePanel?.isValid) this.uiScorePanel.active = false;
+        if (this.labelCoinsLeft?.node?.isValid) this.labelCoinsLeft.node.active = false;
+        this._buildUnifiedTopHeader();
+    }
 
     start() {
         if (this.buttonBack) {
@@ -73,16 +100,96 @@ export class UIManager extends Component {
             this.buttonMusicSwith.node.on(Button.EventType.CLICK, this._onMusicClick, this);
             this._setupVibrationButton();
         }
-        // Restyle in-game HUD controls into sleek compact SC Mobile portrait chrome (52x52 icons, zero overlap)
-        this._styleCompactIconBtn(this.buttonBack?.node, '←', ScMobileTheme.RED, 16);
-        this._styleCompactIconBtn(this.buttonMusicSwith?.node, this._musicOn ? '♪' : '✕', ScMobileTheme.BLUE, 78);
-        this._positionPortraitTopPill(this.uiLevelPanel, 152, 46, 16, 16, 'left');
-        this._positionPortraitTopPill(this.uiScorePanel, 186, 46, 16, 178, 'left');
-        this._positionPortraitTopPill(this.labelCoinsLeft?.node, 118, 38, 70, 16, 'left');
-        ScMobileTheme.styleHudNode(this.uiLevelPanel, ScMobileTheme.NAVY_DEEP, ScMobileTheme.BLUE, { radius: 14, accentTop: ScMobileTheme.EMERALD, useHudArt: true });
-        ScMobileTheme.styleHudNode(this.uiScorePanel, ScMobileTheme.NAVY_DEEP, ScMobileTheme.EMERALD, { radius: 14, accentTop: ScMobileTheme.BLUE });
-        if (this.labelCoinsLeft?.node?.isValid) {
-            ScMobileTheme.styleHudNode(this.labelCoinsLeft.node, ScMobileTheme.NAVY_GLASS, ScMobileTheme.BLUE_GLOW, { radius: 12 });
+        // Restyle top-right utility icons into subtle dark translucent circles with safe-area padding
+        const inset = HudSafeArea.insets();
+        this._styleCompactIconBtn(this.buttonBack?.node, '←', ScMobileTheme.RED, 14 + inset.right);
+        this._styleCompactIconBtn(this.buttonMusicSwith?.node, this._musicOn ? '♪' : '✕', ScMobileTheme.BLUE, 58 + inset.right);
+        // Hide legacy blue top-left boxes (关卡 / 得分 / 余) and replace with a single centered slim translucent header
+        if (this.uiLevelPanel?.isValid) this.uiLevelPanel.active = false;
+        if (this.uiScorePanel?.isValid) this.uiScorePanel.active = false;
+        if (this.labelCoinsLeft?.node?.isValid) this.labelCoinsLeft.node.active = false;
+        this._buildUnifiedTopHeader();
+    }
+
+    /** Single centered slim dark translucent header (Lv.N · 得分 X · 余 N) matching Ladder's slim bar. */
+    private _buildUnifiedTopHeader(): void {
+        if (this._topHeader?.isValid) return;
+        const host = this.node;
+        const inset = HudSafeArea.insets();
+        const hdr = new Node('LevelTopHeader');
+        hdr.layer = host.layer;
+        host.addChild(hdr);
+        const hostW = host.getComponent(UITransform)?.width || host.parent?.getComponent(UITransform)?.width || 720;
+        const maxSafeW = Math.max(210, Math.min(296, Math.round(hostW - (inset.left + inset.right + 280))));
+        const w = maxSafeW;
+        const h = 42;
+        hdr.addComponent(UITransform).setContentSize(w, h);
+        const wgt = hdr.addComponent(Widget);
+        wgt.isAlignTop = true;
+        wgt.isAbsoluteTop = true;
+        wgt.top = 14 + inset.top;
+        wgt.isAlignHorizontalCenter = true;
+        wgt.horizontalCenter = 0;
+        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        wgt.updateAlignment();
+
+        const g = hdr.addComponent(Graphics);
+        g.fillColor = new Color(12, 16, 24, 188);
+        g.roundRect(-w / 2, -h / 2, w, h, 21);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 36);
+        g.lineWidth = 1.0;
+        g.roundRect(-w / 2, -h / 2, w, h, 21);
+        g.stroke();
+
+        const makeLbl = (x: number, lw: number, size: number, color: Color, align: number): Label => {
+            const n = new Node('Lbl');
+            n.layer = hdr.layer;
+            hdr.addChild(n);
+            n.setPosition(x, 0, 0);
+            n.addComponent(UITransform).setContentSize(lw, h - 6);
+            const lbl = n.addComponent(Label);
+            lbl.useSystemFont = true;
+            lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
+            lbl.isBold = true;
+            lbl.fontSize = size;
+            lbl.lineHeight = size + 4;
+            lbl.horizontalAlign = align;
+            lbl.verticalAlign = Label.VerticalAlign.CENTER;
+            lbl.overflow = Label.Overflow.SHRINK;
+            lbl.color = color;
+            return lbl;
+        };
+
+        const sideW = Math.max(54, Math.round(w * 0.24));
+        const midW = Math.max(96, w - sideW * 2 - 16);
+        const sideX = Math.round(w * 0.5 - sideW * 0.5 - 12);
+        this._hdrLevelLbl = makeLbl(-sideX, sideW, 13, new Color(196, 210, 232, 225), Label.HorizontalAlign.LEFT);
+        this._hdrScoreLbl = makeLbl(0, midW, 16, new Color(246, 250, 255, 248), Label.HorizontalAlign.CENTER);
+        this._hdrLeftLbl = makeLbl(sideX, sideW, 13, new Color(196, 210, 232, 225), Label.HorizontalAlign.RIGHT);
+
+        this._topHeader = hdr;
+        hdr.active = !this._isLadderMode;
+        this._refreshHeaderLabels();
+    }
+
+    private _refreshHeaderLabels(): void {
+        if (this._hdrLevelLbl?.isValid) {
+            this._hdrLevelLbl.string = `Lv.${this._shownLevel}`;
+        }
+        if (this._hdrScoreLbl?.isValid) {
+            const scoreWord = I18n.t('game_score') || '得分';
+            const cleanWord = scoreWord === 'game_score' ? '得分' : scoreWord;
+            const rate = Number.isInteger(this._shownMult) ? String(this._shownMult) : this._shownMult.toFixed(1);
+            const val = Number.isInteger(this._shownScore) ? String(this._shownScore) : this._shownScore.toFixed(1);
+            this._hdrScoreLbl.string = this._shownMult > 1 ? `${cleanWord} ${val} ×${rate}` : `${cleanWord} ${val}`;
+            this._hdrScoreLbl.color = this._shownMult > 1 ? ScMobileTheme.GOLD : new Color(246, 250, 255, 248);
+        }
+        if (this._hdrLeftLbl?.isValid) {
+            const txt = I18n.t('game_coins_left', { count: this._shownCoinsLeft });
+            this._hdrLeftLbl.string = txt === 'game_coins_left' ? `余 ${this._shownCoinsLeft}` : txt;
+            const lastTwo = this._shownCoinsLeft > 0 && this._shownCoinsLeft <= 2;
+            this._hdrLeftLbl.color = lastTwo ? ScMobileTheme.GOLD : new Color(196, 210, 232, 225);
         }
     }
 
@@ -118,42 +225,50 @@ export class UIManager extends Component {
         wgt.updateAlignment();
     }
 
-    /** Turn legacy landscape Back/Music buttons into crisp 52x52 SC Mobile top-right icon pills. */
-    private _styleCompactIconBtn(node: Node | null | undefined, glyph: string, border: Color, rightOffset: number): void {
+    /** Subtle 38x38 semi-transparent circular utility icon in the top-right corner. */
+    private _styleCompactIconBtn(node: Node | null | undefined, glyph: string, _border: Color, rightOffset: number): void {
         if (!node?.isValid) return;
         node.angle = 0;
         node.setScale(1, 1, 1);
         const ut = node.getComponent(UITransform);
-        if (ut) ut.setContentSize(52, 52);
+        if (ut) ut.setContentSize(38, 38);
         const sp = node.getComponent(Sprite);
         if (sp) sp.enabled = false;
         const wgt = node.getComponent(Widget) ?? node.addComponent(Widget);
         wgt.isAlignTop = true;
         wgt.isAbsoluteTop = true;
-        wgt.top = 14;
+        wgt.top = 16 + HudSafeArea.insets().top;
         wgt.isAlignRight = true;
         wgt.isAbsoluteRight = true;
         wgt.right = rightOffset;
         wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         wgt.updateAlignment();
 
-        ScMobileTheme.styleHudNode(node, ScMobileTheme.NAVY_CARD, border, { radius: 14, keepSprite: false });
+        const g = node.getComponent(Graphics) ?? node.addComponent(Graphics);
+        g.clear();
+        g.fillColor = new Color(14, 18, 28, 108);
+        g.circle(0, 0, 19);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 32);
+        g.lineWidth = 1.0;
+        g.circle(0, 0, 19);
+        g.stroke();
 
         let ico = node.getChildByName('ScIconGlyph');
         if (!ico) {
             ico = new Node('ScIconGlyph');
             ico.layer = node.layer;
             node.addChild(ico);
-            ico.addComponent(UITransform).setContentSize(48, 48);
+            ico.addComponent(UITransform).setContentSize(36, 36);
         }
         ico.setSiblingIndex(node.children.length - 1);
         const lbl = ico.getComponent(Label) ?? ico.addComponent(Label);
         lbl.useSystemFont = true;
         lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, sans-serif';
         lbl.isBold = true;
-        lbl.fontSize = 24;
-        lbl.lineHeight = 28;
-        lbl.color = ScMobileTheme.WHITE;
+        lbl.fontSize = 19;
+        lbl.lineHeight = 22;
+        lbl.color = new Color(235, 242, 252, 200);
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
         lbl.string = glyph;
@@ -175,8 +290,8 @@ export class UIManager extends Component {
         const parent = music?.parent;
         const mt = music?.getComponent(UITransform);
         if (!music || !parent || !mt || this._vibeNode) return;
-        const w = 52;
-        const h = 52;
+        const w = 38;
+        const h = 38;
 
         const node = new Node('BtnVibration');
         node.layer = music.layer;
@@ -184,19 +299,26 @@ export class UIManager extends Component {
         node.setSiblingIndex(music.getSiblingIndex());
         node.addComponent(UITransform).setContentSize(w, h);
 
+        const inset = HudSafeArea.insets();
         const vw = node.addComponent(Widget);
         vw.isAlignRight = true;
         vw.isAbsoluteRight = true;
-        vw.right = 140;
+        vw.right = 102 + inset.right;
         vw.isAlignTop = true;
         vw.isAbsoluteTop = true;
-        vw.top = 14;
+        vw.top = 16 + inset.top;
         vw.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         vw.updateAlignment();
 
         node.angle = 0;
         const g = node.addComponent(Graphics);
-        ScMobileTheme.drawCard(g, w - 2, h - 2, 14, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
+        g.fillColor = new Color(14, 18, 28, 108);
+        g.circle(0, 0, w / 2);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 32);
+        g.lineWidth = 1.0;
+        g.circle(0, 0, w / 2);
+        g.stroke();
 
         const ln = new Node('Icon');
         ln.layer = node.layer;
@@ -284,36 +406,47 @@ export class UIManager extends Component {
     private _scoreTicker: SpringMotionDriver | null = null;
 
     public setScore(score: number, multiplier: number = 1): void {
+        if (!this._topHeader?.isValid) this._buildUnifiedTopHeader();
         const gain = score - this._shownScore;
         this._shownScore = score;
+        this._shownMult = multiplier;
         const rate = Number.isInteger(multiplier) ? String(multiplier) : multiplier.toFixed(1);
-        if (!this.labelScore) return;
-        const baseColor = multiplier > 1 ? ScMobileTheme.GOLD : ScMobileTheme.WHITE;
+        const targetLbl = this._hdrScoreLbl?.isValid ? this._hdrScoreLbl : this.labelScore;
+        if (!targetLbl) return;
+        const baseColor = multiplier > 1 ? ScMobileTheme.GOLD : new Color(246, 250, 255, 248);
+        const scoreWord = I18n.t('game_score');
+        const prefix = (this._hdrScoreLbl?.isValid)
+            ? `${scoreWord && scoreWord !== 'game_score' ? scoreWord : '得分'} `
+            : '';
         const fmt = (v: number) => {
             const shown = Number.isInteger(score) ? String(Math.round(v)) : v.toFixed(1);
-            return multiplier > 1 ? `${shown}  x${rate}` : shown;
+            return multiplier > 1 ? `${prefix}${shown} ×${rate}` : `${prefix}${shown}`;
         };
-        if (!this._scoreTicker?.isValid) {
-            this._scoreTicker = SpringMotion.bindTicker(this.labelScore.node, this.labelScore, score, fmt, baseColor);
+        if (!this._scoreTicker?.isValid || this._scoreTicker.node !== targetLbl.node) {
+            this._scoreTicker = SpringMotion.bindTicker(targetLbl.node, targetLbl, score, fmt, baseColor);
         } else {
-            this._scoreTicker.bindTicker(this.labelScore, this._shownScore - gain, fmt, baseColor);
+            this._scoreTicker.bindTicker(targetLbl, this._shownScore - gain, fmt, baseColor);
             this._scoreTicker.rollTickerTo(score, 0.2);
         }
         if (gain > 0) this._popScore(gain);
     }
 
     public setLevel(level:number){
+        this._shownLevel = level;
         if (this.labelLevel) this.labelLevel.string = level.toString();
+        this._refreshHeaderLabels();
     }
 
     public setCoinsLeft(count: number): void {
+        this._shownCoinsLeft = count;
         const label = this.labelCoinsLeft;
-        if (!label) return;
-        // Was a hardcoded Chinese template, so English players saw 剩餘: N.
-        label.string = I18n.t('game_coins_left', { count });
-        const lastTwo = count > 0 && count <= 2;
-        label.color = lastTwo ? ScMobileTheme.GOLD : ScMobileTheme.WHITE;
-        label.fontSize = lastTwo ? 24 : 21;
+        if (label) {
+            label.string = I18n.t('game_coins_left', { count });
+            const lastTwo = count > 0 && count <= 2;
+            label.color = lastTwo ? ScMobileTheme.GOLD : ScMobileTheme.WHITE;
+            label.fontSize = lastTwo ? 24 : 21;
+        }
+        this._refreshHeaderLabels();
     }
 
     /** Close win / fail / rank / confirm so only one overlay can be visible. */
@@ -325,18 +458,20 @@ export class UIManager extends Component {
         this.uiConfirm?.close();
     }
 
-    /** In-round HUD (level / score / back). Hides end-game overlays. */
+    /** In-round HUD (unified slim header / utility icons). Hides end-game overlays. */
     public showPlayingHUD(): void {
         this.closeAllOverlays();
-        if (this.uiLevelPanel) this.uiLevelPanel.active = true;
-        if (this.uiScorePanel) this.uiScorePanel.active = true;
+        if (this.uiLevelPanel) this.uiLevelPanel.active = false;
+        if (this.uiScorePanel) this.uiScorePanel.active = false;
+        if (this.labelCoinsLeft?.node) this.labelCoinsLeft.node.active = false;
+        if (this._topHeader?.isValid) this._topHeader.active = !this._isLadderMode;
         if (this.buttonBack?.node) this.buttonBack.node.active = true;
         if (this.buttonMusicSwith?.node) this.buttonMusicSwith.node.active = true;
-        if (this.labelCoinsLeft?.node) this.labelCoinsLeft.node.active = true;
     }
 
     /** Hide in-round HUD before showing win or fail (never leave both overlays up). */
     public prepareEndGameOverlay(kind: 'win' | 'fail'): void {
+        if (this._topHeader?.isValid) this._topHeader.active = false;
         if (this.uiLevelPanel) this.uiLevelPanel.active = false;
         if (this.uiScorePanel) this.uiScorePanel.active = false;
         if (this.buttonBack?.node) this.buttonBack.node.active = false;
@@ -365,7 +500,7 @@ export class UIManager extends Component {
 
     /** 加分時分數彈一下，並浮出這次拿到的點數。 */
     private _popScore(gain: number): void {
-        const scoreNode = this.labelScore?.node;
+        const scoreNode = this._hdrScoreLbl?.isValid ? this._hdrScoreLbl.node : this.labelScore?.node;
         if (!scoreNode) return;
         Tween.stopAllByTarget(scoreNode);
         scoreNode.setScale(1.22, 1.22, 1);

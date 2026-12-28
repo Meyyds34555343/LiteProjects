@@ -186,6 +186,11 @@ export class TableController extends Component {
             this._dvdBackdrop?.setCoinGroup(coinGroup);
         }
         this._drawTableApron();
+        // If ParallaxBackdrop is already active on this world parent, keep opaque TableGreen/TableApron disabled immediately (no 1-frame flash).
+        if (this.node.parent?.getChildByName('ParallaxBackdrop')) {
+            if (this._tableSprite) this._tableSprite.enabled = false;
+            if (this._tableApron) this._tableApron.enabled = false;
+        }
         this._dvdBackdrop?.setBounds(
             Math.max(80, this.tableWidth - this.wallThickness * 2),
             Math.max(80, this.tableHeight - this.wallThickness * 2),
@@ -245,6 +250,11 @@ export class TableController extends Component {
             aut.setContentSize(this.tableWidth + 80, this.tableHeight + 100);
         }
         this._drawTableApron();
+        // If ParallaxBackdrop is already active on this world parent, keep opaque TableGreen/TableApron disabled immediately (no 1-frame flash).
+        if (this.node.parent?.getChildByName('ParallaxBackdrop')) {
+            if (this._tableSprite) this._tableSprite.enabled = false;
+            if (this._tableApron) this._tableApron.enabled = false;
+        }
         this._dvdBackdrop?.setBounds(
             Math.max(80, this.tableWidth - this.wallThickness * 2),
             Math.max(80, this.tableHeight - this.wallThickness * 2),
@@ -302,7 +312,10 @@ export class TableController extends Component {
     }
 
     /**
-     * Hand-drawn sketchbook playfield border & wobbly graphite pencil coordinate grid (A–H × 1–5).
+     * Tactile tabletop dress (Clubhouse Games / Hearthstone style):
+     *  - Subtle 10% opacity coordinate hairlines (A-H x 1-5) that never compete with coins
+     *  - Soft recessed inner-rail shadow for real wooden border depth
+     *  - Clean, thin, un-outlined coordinate labels
      */
     private _drawFeltDress(): void {
         const g = this._feltDress;
@@ -315,122 +328,59 @@ export class TableController extends Component {
         const hw = innerW / 2;
         const hh = innerH / 2;
 
-        // 1. Wobbly hand-drawn pencil coordinate grid (A–H × 1–5)
         const cols = TableController.GRID_COLS;
         const rows = TableController.GRID_ROWS;
         const cellW = innerW / cols;
         const cellH = innerH / rows;
 
-        let seed = 42;
-        const rand = () => {
-            seed = (seed * 9301 + 49297) % 233280;
-            return seed / 233280;
-        };
-
-        // Soft light under-stroke + crisp warm-charcoal grid lines so grid stays clear over both light & dark hair areas
-        g.lineWidth = 2.6;
-        g.strokeColor = new Color(255, 252, 244, 72);
+        // 1. Subtle 10% opacity straight coordinate hairlines (clean on both dark stone and light boards)
+        g.lineWidth = 1.0;
+        g.strokeColor = new Color(255, 255, 255, 26); // ~10% white
         for (let c = 1; c < cols; c++) {
             const x = -hw + c * cellW;
-            SketchDraw.line(g, x, -hh + 4, x, hh - 4, rand, 1.4, 2);
+            g.moveTo(x, -hh + 2);
+            g.lineTo(x, hh - 2);
         }
         for (let r = 1; r < rows; r++) {
             const y = hh - r * cellH;
-            SketchDraw.line(g, -hw + 4, y, hw - 4, y, rand, 1.4, 2);
+            g.moveTo(-hw + 2, y);
+            g.lineTo(hw - 2, y);
         }
         g.stroke();
 
-        g.lineWidth = 1.6;
-        g.strokeColor = new Color(42, 34, 28, 92);
+        // Subtle dark complementary hairline at 8% so grid still reads softly on bright paper boards
+        g.lineWidth = 1.0;
+        g.strokeColor = new Color(20, 26, 38, 20);
         for (let c = 1; c < cols; c++) {
-            const x = -hw + c * cellW;
-            SketchDraw.line(g, x, -hh + 4, x, hh - 4, rand, 1.6, 2);
+            const x = -hw + c * cellW + 1;
+            g.moveTo(x, -hh + 2);
+            g.lineTo(x, hh - 2);
         }
         for (let r = 1; r < rows; r++) {
-            const y = hh - r * cellH;
-            SketchDraw.line(g, -hw + 4, y, hw - 4, y, rand, 1.6, 2);
+            const y = hh - r * cellH - 1;
+            g.moveTo(-hw + 2, y);
+            g.lineTo(hw - 2, y);
         }
         g.stroke();
 
-        // 1.5 Authentic school-notebook red left margin line + subtle corner doodles (low opacity so coins pop)
-        g.strokeColor = new Color(214, 92, 92, 68);
-        g.lineWidth = 1.8;
-        const marginX = -hw + cellW * 0.62;
-        SketchDraw.line(g, marginX, -hh + 6, marginX, hh - 6, rand, 1.2, 2);
-        g.stroke();
+        // 2. Soft recessed inner-rail directional shadow (Clubhouse Games tabletop depth)
+        g.fillColor = new Color(8, 10, 16, 48);
+        g.rect(-hw, hh - 10, innerW, 10);
+        g.fill();
+        g.fillColor = new Color(8, 10, 16, 32);
+        g.rect(-hw, -hh, 8, innerH);
+        g.fill();
 
-        // Subtle kid-drawn corner margin doodles (tiny star, cloud, spiral)
-        g.strokeColor = new Color(72, 98, 138, 62);
-        g.lineWidth = 1.6;
-        // Top-right tiny hand-drawn 5-point star
-        const sx = hw - 36;
-        const sy = hh - 30;
-        for (let k = 0; k <= 5; k++) {
-            const a = ((k * 2) % 5) * ((Math.PI * 2) / 5) - Math.PI / 2;
-            const px = sx + Math.cos(a) * 11;
-            const py = sy + Math.sin(a) * 11;
-            if (k === 0) g.moveTo(px, py);
-            else g.lineTo(px, py);
-        }
+        // Crisp subtle inner wooden lip hairline
+        g.strokeColor = new Color(20, 16, 14, 130);
+        g.lineWidth = 2.0;
+        g.rect(-hw, -hh, innerW, innerH);
         g.stroke();
-        // Top-left tiny fluffy doodle cloud
-        const cx = -hw + 44;
-        const cy = hh - 28;
-        g.strokeColor = new Color(84, 124, 158, 56);
-        g.arc(cx - 8, cy, 7, Math.PI * 0.5, Math.PI * 1.5, false);
-        g.arc(cx, cy + 4, 8, Math.PI, Math.PI * 2, true);
-        g.arc(cx + 9, cy, 7, -Math.PI * 0.5, Math.PI * 0.5, false);
-        g.moveTo(cx - 8, cy - 7);
-        g.lineTo(cx + 9, cy - 7);
-        g.stroke();
-        // Bottom-left tiny spiral doodle
-        const bx = -hw + 36;
-        const by = -hh + 34;
-        g.strokeColor = new Color(168, 118, 72, 54);
-        for (let t = 0; t <= 16; t++) {
-            const a = t * 0.55;
-            const r = 1.5 + t * 0.6;
-            const px = bx + Math.cos(a) * r;
-            const py = by + Math.sin(a) * r;
-            if (t === 0) g.moveTo(px, py);
-            else g.lineTo(px, py);
-        }
-        g.stroke();
-
-        // 2. Wobbly double-traced graphite pencil inner wall frame (deliberately overshot corners!)
-        g.strokeColor = SKETCH_INK;
-        g.lineWidth = 3.2;
-        SketchDraw.line(g, -hw, hh, hw, hh, rand, 2.8, 7);
-        SketchDraw.line(g, hw, hh, hw, -hh, rand, 2.8, 7);
-        SketchDraw.line(g, hw, -hh, -hw, -hh, rand, 2.8, 7);
-        SketchDraw.line(g, -hw, -hh, -hw, hh, rand, 2.8, 7);
-        g.stroke();
-
-        g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, 145);
-        g.lineWidth = 1.8;
-        SketchDraw.line(g, -hw + 2, hh - 2, hw - 2, hh - 2, rand, 3.6, 5);
-        SketchDraw.line(g, hw - 2, hh - 2, hw - 2, -hh + 2, rand, 3.6, 5);
-        SketchDraw.line(g, hw - 2, -hh + 2, -hw + 2, -hh + 2, rand, 3.6, 5);
-        SketchDraw.line(g, -hw + 2, -hh + 2, -hw + 2, hh - 2, rand, 3.6, 5);
-        g.stroke();
-
-        // 3. Hand-drawn crayon sighting dots along the inner rails
-        for (let c = 1; c < cols; c++) {
-            const x = -hw + c * cellW;
-            const r = c === cols / 2 ? 4.2 : 3.0;
-            SketchDraw.circle(g, x, hh - 7, r, SKETCH_YELLOW, 100 + c);
-            SketchDraw.circle(g, x, -hh + 7, r, SKETCH_YELLOW, 200 + c);
-        }
-        for (let row = 1; row < rows; row++) {
-            const y = hh - row * cellH;
-            SketchDraw.circle(g, -hw + 7, y, 3.0, SKETCH_YELLOW, 300 + row);
-            SketchDraw.circle(g, hw - 7, y, 3.0, SKETCH_YELLOW, 400 + row);
-        }
 
         this._rebuildGridLabels(innerW, innerH);
     }
 
-    /** Crisp low-contrast A–H and 1–5 coordinate labels along the inner rails. */
+    /** Clean, thin, low-contrast A-H and 1-5 coordinate labels without bubble outlines. */
     private _rebuildGridLabels(innerW: number, innerH: number): void {
         const dressNode = this._feltDress?.node;
         if (!dressNode?.isValid) return;
@@ -448,37 +398,35 @@ export class TableController extends Component {
         const hh = innerH / 2;
         const cellW = innerW / cols;
         const cellH = innerH / rows;
-        const labelColor = new Color(34, 28, 24, 245);
+        const labelColor = new Color(186, 196, 214, 118);
 
         const makeTick = (text: string, x: number, y: number) => {
             const n = new Node(`Coord_${text}`);
             n.layer = dressNode.layer;
             this._gridLabelsNode!.addChild(n);
             n.setPosition(x, y, 0);
-            n.addComponent(UITransform).setContentSize(26, 20);
+            n.addComponent(UITransform).setContentSize(22, 18);
             const lbl = n.addComponent(Label);
             lbl.useSystemFont = true;
-            lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Arial';
-            lbl.fontSize = 15;
-            lbl.lineHeight = 18;
-            lbl.isBold = true;
-            lbl.enableOutline = true;
-            lbl.outlineColor = new Color(255, 252, 244, 240);
-            lbl.outlineWidth = 3;
+            lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
+            lbl.fontSize = 12;
+            lbl.lineHeight = 14;
+            lbl.isBold = false;
+            lbl.enableOutline = false;
             lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
             lbl.verticalAlign = Label.VerticalAlign.CENTER;
             lbl.color = labelColor;
             lbl.string = text;
-            n.angle = ((text.charCodeAt(0) % 5) - 2) * 2.0;
+            n.angle = 0;
         };
 
         for (let c = 0; c < cols; c++) {
             const x = -hw + (c + 0.5) * cellW;
-            makeTick(String.fromCharCode(65 + c), x, -hh + 15);
+            makeTick(String.fromCharCode(65 + c), x, -hh + 13);
         }
         for (let r = 0; r < rows; r++) {
             const y = hh - (r + 0.5) * cellH;
-            makeTick(String(r + 1), -hw + 16, y);
+            makeTick(String(r + 1), -hw + 14, y);
         }
     }
 
@@ -544,30 +492,43 @@ export class TableController extends Component {
             }
         }
 
-        // 四角：实例化 cornerPrefab，放在桌面四角，尺寸为墙厚×墙厚
-        if (this.cornerPrefab) {
-            const hw = this.tableWidth / 2;
-            const hh = this.tableHeight / 2;
-            const wt = this.wallThickness;
-            const halfWt = wt / 2;
-            // 四角位置（桌面外边缘对齐墙内侧）
-            const cornerPositions = [
-                { x:  hw - halfWt, y:  hh - halfWt },  // 右上
-                { x: -hw + halfWt, y:  hh - halfWt },  // 左上
-                { x:  hw - halfWt, y: -hh + halfWt },  // 右下
-                { x: -hw + halfWt, y: -hh + halfWt },  // 左下
-            ];
-            for (const pos of cornerPositions) {
-                const cornerNode = instantiate(this.cornerPrefab);
-                cornerNode.layer = 1;
-                this._wallNode.addChild(cornerNode);
-                cornerNode.setPosition(pos.x, pos.y, 0);
-
-                const ut = cornerNode.getComponent(UITransform) || cornerNode.addComponent(UITransform);
-                ut.setContentSize(wt, wt);
-                // 渲染在围墙段之上
-                cornerNode.setSiblingIndex(lastChildIdx++);
-            }
+        // Softly beveled dark wooden corners + recessed circular corner pockets (replaces sharp grey boxes)
+        const hw = this.tableWidth / 2;
+        const hh = this.tableHeight / 2;
+        const wt = this.wallThickness;
+        const halfWt = wt / 2;
+        const cornerPositions = [
+            { x:  hw - halfWt, y:  hh - halfWt },
+            { x: -hw + halfWt, y:  hh - halfWt },
+            { x:  hw - halfWt, y: -hh + halfWt },
+            { x: -hw + halfWt, y: -hh + halfWt },
+        ];
+        for (let i = 0; i < cornerPositions.length; i++) {
+            const pos = cornerPositions[i];
+            const cornerNode = new Node(`TableCornerPocket_${i}`);
+            cornerNode.layer = 1;
+            this._wallNode.addChild(cornerNode);
+            cornerNode.setPosition(pos.x, pos.y, 0);
+            cornerNode.addComponent(UITransform).setContentSize(wt + 4, wt + 4);
+            const g = cornerNode.addComponent(Graphics);
+            // Warm dark walnut beveled corner block
+            g.fillColor = new Color(78, 48, 30, 255);
+            g.roundRect(-halfWt - 1, -halfWt - 1, wt + 2, wt + 2, 8);
+            g.fill();
+            g.strokeColor = new Color(36, 22, 14, 235);
+            g.lineWidth = 2.0;
+            g.roundRect(-halfWt - 1, -halfWt - 1, wt + 2, wt + 2, 8);
+            g.stroke();
+            // Recessed dark circular cutout pocket
+            const pr = Math.max(9, wt * 0.30);
+            g.fillColor = new Color(16, 18, 24, 245);
+            g.circle(0, 0, pr);
+            g.fill();
+            g.strokeColor = new Color(118, 82, 54, 150);
+            g.lineWidth = 1.6;
+            g.circle(0, 0, pr + 1.2);
+            g.stroke();
+            cornerNode.setSiblingIndex(lastChildIdx++);
         }
     }
 

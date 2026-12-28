@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, Game, game, Graphics, Tween, tween, input, Input } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, UIOpacity, Game, game, Graphics, Tween, tween, input, Input } from 'cc';
 import { GameLogic } from './GameLogic';
 import { SoundManager } from './SoundManager';
 import { LevelPovCamera } from './UI/LevelPovCamera';
@@ -459,85 +459,93 @@ export class CoinController extends Component {
 
     private _trailGfx: Graphics | null = null;
     private _trailActive = false;
+    private _playableRingNode: Node | null = null;
+    private _playableRingGfx: Graphics | null = null;
+    private _playablePulseTime = 0;
     private _shadowNode: Node | null = null;
+    private _shadowOpacity: UIOpacity | null = null;
     private _sideNode: Node | null = null;
     private _glossNode: Node | null = null;
     private _liftY = 0;
+    private _dragLiftT = 0;
+    private _dragScale = 1;
+    private _dragScaleActive = false;
 
     /**
-     * 2.5D coin presentation (physics stays exact 2D circles):
-     *  - ground contact shadow (offset down-right; drifts further when lifted during drag)
-     *  - 3D milled metallic cylinder edge (CoinSide, extruded -7px beneath the face)
+     * Strict 90-degree top-down coin presentation (physics stays exact 2D circles):
+     *  - soft pulsing white selection ring underneath playable coins on your turn
+     *  - tight ground contact shadow (offset +2px, -3px; deepens & spreads on tactile drag lift)
+     *  - flat concentric metallic rim bezel (no 3D bottom cylinder tilt)
      *  - glossy top-left specular crescent + crisp dark rim (above coin sprite)
      *  - sleek speed-trail Graphics node (drawn only while moving fast)
      */
     private _setupVisualPolish(): void {
         const ut = this.node.getComponent(UITransform);
         const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
-        const depth = Math.max(5, Math.round(r * 0.22));
 
-        // 1. Speed trail (sibling 0, behind shadow & coin)
+        // 0. Soft pulsing selection ring underneath playable coins (rgba(255, 255, 255, 0.45))
+        if (!this.node.getChildByName('PlayableRing')) {
+            const pr = new Node('PlayableRing');
+            pr.layer = this.node.layer;
+            this.node.addChild(pr);
+            pr.setSiblingIndex(0);
+            pr.addComponent(UITransform).setContentSize(r * 3.2, r * 3.2);
+            this._playableRingGfx = pr.addComponent(Graphics);
+            pr.active = false;
+            this._playableRingNode = pr;
+        }
+
+        // 1. Speed trail (behind shadow & coin)
         if (!this.node.getChildByName('CoinTrail')) {
             const trail = new Node('CoinTrail');
             trail.layer = this.node.layer;
             this.node.addChild(trail);
-            trail.setSiblingIndex(0);
+            trail.setSiblingIndex(1);
             trail.addComponent(UITransform).setContentSize(r * 2, r * 2);
             this._trailGfx = trail.addComponent(Graphics);
         }
 
-        // 2. Ground contact shadow (offset down-right beneath the extruded coin cylinder)
+        // 2. Tight top-down contact drop shadow directly underneath (offset +2px right, -3px down = screen +2, +3)
         if (!this.node.getChildByName('CoinShadow')) {
             const sh = new Node('CoinShadow');
             sh.layer = this.node.layer;
             this.node.addChild(sh);
-            sh.setSiblingIndex(1);
-            sh.setPosition(4, -depth - 4, 0);
+            sh.setSiblingIndex(2);
+            sh.setPosition(2, -3, 0);
             sh.addComponent(UITransform).setContentSize(r * 2.8, r * 2.8);
             const g = sh.addComponent(Graphics);
-            // Deeper grounded drop shadow so coins pop cleanly over both bright & dark photo backgrounds
-            g.fillColor = new Color(10, 12, 16, 90);
-            g.ellipse(0, 0, r * 1.18, r * 1.04);
-            g.fill();
-            g.fillColor = new Color(8, 10, 14, 145);
-            g.ellipse(0, 1, r * 1.0, r * 0.88);
-            g.fill();
+            const blurSteps = [
+                { pad: 4.2, alpha: 16 },
+                { pad: 2.6, alpha: 28 },
+                { pad: 1.2, alpha: 48 },
+                { pad: 0.0, alpha: 96 },
+            ];
+            for (const step of blurSteps) {
+                g.fillColor = new Color(18, 13, 8, step.alpha);
+                g.circle(0, 0, r + step.pad);
+                g.fill();
+            }
+            const op = sh.addComponent(UIOpacity);
+            op.opacity = 195;
+            this._shadowOpacity = op;
             this._shadowNode = sh;
         }
 
-        // 3. 2.5D extruded metallic coin side (gives real physical puck thickness)
+        // 3. Flat 90-degree top-down metallic outer bezel (no 3D downward cylinder protrusion)
         if (!this.node.getChildByName('CoinSide')) {
             const side = new Node('CoinSide');
             side.layer = this.node.layer;
             this.node.addChild(side);
-            side.setSiblingIndex(2);
-            side.setPosition(0, -depth, 0);
-            side.addComponent(UITransform).setContentSize(r * 2.2, r * 2.2);
+            side.setSiblingIndex(3);
+            side.setPosition(0, 0, 0);
+            side.addComponent(UITransform).setContentSize(r * 2.1, r * 2.1);
             const g = side.addComponent(Graphics);
-            // Warm bronze-gold metallic lower cylinder
-            g.fillColor = new Color(168, 126, 46, 255);
-            g.circle(0, 0, r * 0.97);
+            g.fillColor = new Color(172, 132, 54, 255);
+            g.circle(0, 0, r * 0.99);
             g.fill();
-            // Deeper shadow crescent along the bottom edge
-            g.strokeColor = new Color(92, 62, 18, 235);
-            g.lineWidth = Math.max(3, depth * 0.55);
-            g.arc(0, 0, r * 0.88, Math.PI * 1.08, Math.PI * 1.92, false);
-            g.stroke();
-            // Subtle milled coin ridges along the visible bottom rim
-            g.strokeColor = new Color(235, 198, 108, 110);
-            g.lineWidth = 1.4;
-            for (let i = -3; i <= 3; i++) {
-                const a = -Math.PI / 2 + i * 0.24;
-                const x = Math.cos(a) * r * 0.93;
-                const y = Math.sin(a) * r * 0.93;
-                g.moveTo(x, y);
-                g.lineTo(x, y + depth * 0.85);
-            }
-            g.stroke();
-            // Crisp dark outer silhouette
-            g.strokeColor = new Color(18, 14, 10, 220);
-            g.lineWidth = 2;
-            g.circle(0, 0, r * 0.97);
+            g.strokeColor = new Color(24, 18, 12, 225);
+            g.lineWidth = 1.8;
+            g.circle(0, 0, r * 0.99);
             g.stroke();
             this._sideNode = side;
         }
@@ -615,6 +623,7 @@ export class CoinController extends Component {
         const mark = this.node.getChildByName('ArchetypeMark');
         if (mark?.isValid) mark.angle = invAngle;
         if (this._shadowNode?.isValid) this._shadowNode.angle = invAngle;
+        if (this._playableRingNode?.isValid) this._playableRingNode.angle = invAngle;
         const trail = this.node.getChildByName('CoinTrail');
         if (trail?.isValid) trail.angle = invAngle;
         const dragFx = this.node.getChildByName('DragDustVfx');
@@ -622,33 +631,97 @@ export class CoinController extends Component {
         if (this._tensionRingGfx?.node?.isValid) this._tensionRingGfx.node.angle = invAngle;
     }
 
-    /** Smoothly lifts the coin face & side in 2.5D height while dragging/charging, and drops it back on release. */
-    private _updateDragLift(dt: number): void {
-        const target = this._isDragging ? 6 : 0;
-        if (Math.abs(this._liftY - target) >= 0.05 || this._liftY !== target) {
-            const t = Math.min(1, dt * 18);
-            this._liftY += (target - this._liftY) * t;
-            if (Math.abs(this._liftY - target) < 0.05) this._liftY = target;
-        }
-        // Total visual lift = drag lift + mud-exit hop (physics body never moves).
-        const total = this._liftY + this._hop.h;
-        const curAngle = this.node.angle;
-        if (total === this._appliedLift && Math.abs(curAngle - this._appliedAngle) < 0.05) return;
-        this._appliedLift = total;
-        this._appliedAngle = curAngle;
+    /** Soft pulsing selection ring (rgba(255, 255, 255, 0.45)) directly underneath playable coins on your turn. */
+    private _updatePlayableRing(dt: number): void {
+        const ring = this._playableRingNode;
+        const g = this._playableRingGfx;
+        if (!ring?.isValid || !g?.isValid) return;
 
+        const gl = this._gameLogic;
+        const playable = this._allowedOperation
+            && !this.openingLocked
+            && !this._isDragging
+            && !this.isKnockingOut
+            && !!gl?.isWaitingPlayer
+            && !gl.inputLocked
+            && (!gl.ladder || gl.ladderCanPlayerLaunch(this.node));
+
+        if (!playable) {
+            if (ring.active) {
+                g.clear();
+                ring.active = false;
+            }
+            return;
+        }
+
+        ring.active = true;
+        this._playablePulseTime += Math.min(dt, 0.05);
+        const pulse = 0.5 + 0.5 * Math.sin(this._playablePulseTime * 4.2);
         const ut = this.node.getComponent(UITransform);
         const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
-        const depth = Math.max(5, Math.round(r * 0.22));
+
+        g.clear();
+        // Soft outer glow halo
+        g.strokeColor = new Color(255, 255, 255, Math.round((0.18 + 0.16 * pulse) * 255));
+        g.lineWidth = 5.5;
+        g.circle(0, 0, r + 6.5 + pulse * 3.5);
+        g.stroke();
+        // Crisp pulsing inner ring centered around rgba(255, 255, 255, 0.45)
+        g.strokeColor = new Color(255, 255, 255, Math.round((0.36 + 0.18 * pulse) * 255));
+        g.lineWidth = 2.4;
+        g.circle(0, 0, r + 3.5 + pulse * 1.8);
+        g.stroke();
+    }
+
+    /**
+     * Tactile touch lift while dragging/aiming:
+     *  - Scales coin visuals smoothly to 1.06x (physics collider stays exact!)
+     *  - Deepens and expands the ground shadow underneath for a heavy metal token feel
+     *  - Returns cleanly to tight top-down resting shadow (+2px, -3px) on release
+     */
+    private _updateDragLift(dt: number): void {
+        const safeDt = Math.min(dt, 0.05);
+        const targetT = this._isDragging ? 1 : 0;
+        if (Math.abs(this._dragLiftT - targetT) > 0.004 || this._dragLiftT !== targetT) {
+            const k = Math.min(1, safeDt * 18);
+            this._dragLiftT += (targetT - this._dragLiftT) * k;
+            if (Math.abs(this._dragLiftT - targetT) <= 0.004) this._dragLiftT = targetT;
+        }
+        this._liftY = this._dragLiftT * 3.5;
+
+        const targetScale = 1 + 0.06 * this._dragLiftT;
+        const scaleChanged = Math.abs(this._dragScale - targetScale) > 0.0005;
+        if (this._isDragging || this._dragScaleActive || scaleChanged) {
+            this._dragScale = targetScale;
+            for (const n of this._jellyNodes()) {
+                if (this._isDragging) Tween.stopAllByTarget(n);
+                n.setScale(this._dragScale, this._dragScale, 1);
+            }
+            this._dragScaleActive = this._dragLiftT > 0.001;
+        }
+
+        // Total visual lift = subtle drag lift + mud-exit hop (physics body never moves).
+        const total = this._liftY + this._hop.h;
+        const curAngle = this.node.angle;
+        if (
+            total === this._appliedLift
+            && Math.abs(this._dragLiftT - this._appliedDragT) < 0.002
+            && Math.abs(curAngle - this._appliedAngle) < 0.05
+        ) return;
+        this._appliedLift = total;
+        this._appliedDragT = this._dragLiftT;
+        this._appliedAngle = curAngle;
 
         const [lx, ly] = this._worldToLocalOffset(0, total);
-        const [sx, sy] = this._worldToLocalOffset(0, total - depth);
-        const [shx, shy] = this._worldToLocalOffset(4 + total * 0.45, -depth - 4 - total * 0.65);
+        const [shx, shy] = this._worldToLocalOffset(
+            2 + this._dragLiftT * 3.0 + this._hop.h * 0.35,
+            -3 - this._dragLiftT * 5.0 - this._hop.h * 0.55,
+        );
 
         const sprNode = this.node.getChildByName('Sprite');
         if (sprNode) sprNode.setPosition(lx, ly, 0);
         if (this._glossNode?.isValid) this._glossNode.setPosition(lx, ly, 0);
-        if (this._sideNode?.isValid) this._sideNode.setPosition(sx, sy, 0);
+        if (this._sideNode?.isValid) this._sideNode.setPosition(lx, ly, 0);
         const ring = this.node.getChildByName('ColorRing');
         if (ring) ring.setPosition(lx, ly, 0);
         const med = this.node.getChildByName(CoinMedallionFrame.NODE_NAME);
@@ -656,16 +729,19 @@ export class CoinController extends Component {
         const mark = this.node.getChildByName('ArchetypeMark');
         if (mark) mark.setPosition(lx, ly, 0);
         if (this._shadowNode?.isValid) {
-            // As the coin lifts, its ground shadow stays world-grounded even while the rim spins.
             this._shadowNode.setPosition(shx, shy, 0);
-            const sc = 1 + total * 0.015;
+            const sc = 1 + this._dragLiftT * 0.08 + this._hop.h * 0.015;
             this._shadowNode.setScale(sc, sc, 1);
+            if (this._shadowOpacity?.isValid) {
+                this._shadowOpacity.opacity = Math.round(195 + 60 * this._dragLiftT);
+            }
         }
     }
 
     /** Mud-exit hop state (tweened) and the last lift/angle actually applied to the visuals. */
     private readonly _hop = { h: 0 };
     private _appliedLift = 0;
+    private _appliedDragT = 0;
     private _appliedAngle = 0;
 
     /** Coin face + rim + rings: everything that should squash together (never the physics node itself). */
@@ -683,6 +759,10 @@ export class CoinController extends Component {
      * (~0.45 s). Purely visual: only child visuals scale, the collider never changes size.
      */
     public jelly(strength: number, dirX = 1, dirY = 0): void {
+        // Cancel any decaying drag-lift scale so immediate close-range impact squash is never clobbered.
+        this._dragLiftT = 0;
+        this._dragScale = 1;
+        this._dragScaleActive = false;
         const k = Math.max(0, Math.min(1, strength));
         const a = 0.08 + 0.26 * k;
         const alongX = Math.abs(dirX) >= Math.abs(dirY);
@@ -863,6 +943,7 @@ export class CoinController extends Component {
             this._drawDragLineFromPos(CoinController._lastWorldPos);
         }
         this._updateSpeedTrail();
+        this._updatePlayableRing(dt);
         this._updateDragLift(dt);
         this._syncUprightVisuals();
         DustVfxPlayer.updateDragSwirl(

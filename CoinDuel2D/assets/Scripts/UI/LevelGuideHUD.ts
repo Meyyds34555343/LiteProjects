@@ -29,6 +29,12 @@ export class LevelGuideHUD extends Component {
         return comp;
     }
 
+    /** Expose the "?" button node so HUD reserve and tap-blocker include it. */
+    public static get buttonNode(): Node | null {
+        const inst = LevelGuideHUD._instance;
+        return inst?.isValid && inst._btn?.isValid ? inst._btn : null;
+    }
+
     /** Hide the "?" button (e.g. in Ladder Mode which has its own "?" demo button). */
     public static hide(): void {
         const inst = LevelGuideHUD._instance;
@@ -61,26 +67,33 @@ export class LevelGuideHUD extends Component {
     }
 
     private _buildButton(): void {
+        const inset = HudSafeArea.insets();
         const btn = new Node('LevelGuide_Btn');
         btn.layer = this.node.layer;
         this.node.addChild(btn);
-        const s = 48;
+        const s = 38;
         btn.addComponent(UITransform).setContentSize(s, s);
         const widget = btn.addComponent(Widget);
-        widget.isAlignBottom = true;
-        widget.isAbsoluteBottom = true;
-        widget.bottom = 18 + HudSafeArea.insets().bottom;
+        widget.isAlignTop = true;
+        widget.isAbsoluteTop = true;
+        widget.top = 16 + inset.top;
         widget.isAlignLeft = true;
         widget.isAbsoluteLeft = true;
-        widget.left = 20 + HudSafeArea.insets().left;
+        widget.left = 14 + inset.left;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
         btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        ScMobileTheme.drawCard(g, s, s, 14, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
+        g.fillColor = new Color(14, 18, 28, 138);
+        g.circle(0, 0, s / 2);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 36);
+        g.lineWidth = 1.0;
+        g.circle(0, 0, s / 2);
+        g.stroke();
 
-        const qLbl = this._makeLabel(btn, 0, 0, s, 24, ScMobileTheme.WHITE);
+        const qLbl = this._makeLabel(btn, 0, 0, s, 18, new Color(235, 242, 252, 215));
         qLbl.fontFamily = 'Segoe UI, -apple-system, Roboto, sans-serif';
         qLbl.enableOutline = false;
         qLbl.string = '?';

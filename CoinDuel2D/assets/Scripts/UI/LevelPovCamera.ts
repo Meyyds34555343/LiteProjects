@@ -63,9 +63,18 @@ export class LevelPovCamera extends Component {
     /** Record the fitted full-table resting camera pose (call after `fitCameraToTable`). */
     public captureBase(): void {
         if (!this._camNode?.isValid || !this._cam?.isValid) return;
-        this._basePos.set(this._camNode.position);
-        this._baseOrtho = this._cam.orthoHeight;
+        if (this._gl?.isValid && this._gl.fittedOrthoHeight > 0) {
+            this._basePos.set(this._gl.fittedCamPos);
+            this._baseOrtho = this._gl.fittedOrthoHeight;
+        } else {
+            this._basePos.set(this._camNode.position);
+            this._baseOrtho = this._cam.orthoHeight;
+        }
         this._hasBase = true;
+        if (this._introT < 1) {
+            this._introFromPos.set(this._basePos);
+            this._introFromOrtho = Math.max(this._introFromOrtho, this._baseOrtho * 1.04);
+        }
     }
 
     /** Cycle POV mode smoothly: DYNAMIC -> FOCUS -> TOP -> DYNAMIC. */
@@ -74,15 +83,16 @@ export class LevelPovCamera extends Component {
         return this._mode;
     }
 
-    /** Play a smooth TDS-style opening fly-in from `(focusX, focusY)` back to the full table. */
-    public playStageIntro(focusX: number, focusY: number): void {
+    /**
+     * Play a subtle safe-margin stage settle-in (1.04× -> 1.00×) centered on the fitted board pose.
+     * Never zooms tighter than `fitCameraToTable` or pans the wooden rails past safe margins.
+     */
+    public playStageIntro(_focusX: number, _focusY: number): void {
+        this.captureBase();
         if (!this._hasBase || !this._camNode?.isValid || !this._cam?.isValid) return;
-        this._introFromPos.set(
-            this._basePos.x + focusX * 0.38,
-            this._basePos.y + focusY * 0.38,
-            this._basePos.z,
-        );
-        this._introFromOrtho = Math.max(160, this._baseOrtho * 0.74);
+        this._introFromPos.set(this._basePos);
+        this._introFromOrtho = this._baseOrtho * 1.04;
+        this._introDur = 0.45;
         this._introT = 0;
         this._curOffX = 0;
         this._curOffY = 0;
@@ -122,13 +132,18 @@ export class LevelPovCamera extends Component {
     protected lateUpdate(dt: number): void {
         const gl = this._gl;
         if (!this._hasBase || !gl?.isValid || !this._camNode?.isValid || !this._cam?.isValid) return;
+        // Always stay anchored to GameLogic's authoritative safe-margin fitted pose.
+        if (gl.fittedOrthoHeight > 0) {
+            this._basePos.set(gl.fittedCamPos);
+            this._baseOrtho = gl.fittedOrthoHeight;
+        }
         // Yield completely while shooting/tracking/shaking or in Ladder Mode so HitEffectManager owns the camera.
         const hem = gl.hitEffectManager;
         if (gl.ladder || !gl.isWaitingPlayer || hem?.isShaking || hem?.isTrackingHitCoin) return;
 
         const safeDt = Math.min(dt, 0.05);
 
-        // 1. Smooth opening stage fly-in (cubic ease-out)
+        // 1. Smooth opening stage settle-in (cubic ease-out, always >= _baseOrtho)
         if (this._introT < 1) {
             this._introT = Math.min(1, this._introT + safeDt / this._introDur);
             const ease = 1 - Math.pow(1 - this._introT, 3);
@@ -136,7 +151,7 @@ export class LevelPovCamera extends Component {
             const y = this._introFromPos.y + (this._basePos.y - this._introFromPos.y) * ease;
             const h = this._introFromOrtho + (this._baseOrtho - this._introFromOrtho) * ease;
             this._camNode.setPosition(x, y, this._basePos.z);
-            this._cam.orthoHeight = h;
+            this._cam.orthoHeight = Math.max(this._baseOrtho, h);
             return;
         }
 
@@ -146,10 +161,13 @@ export class LevelPovCamera extends Component {
         let targetZoom = 1.0;
 
         if (this._mode === 'dynamic') {
+            // Never zoom tighter than fitCameraToTable's safe-margin orthoHeight or pan rails past safe margins.
+            targetZoom = 1.0;
             if (this._aimActive) {
-                targetX = this._aimOffsetX;
-                targetY = this._aimOffsetY;
-                targetZoom = 0.94;
+                const maxPanX = Math.max(0, gl.cameraSafePanX);
+                const maxPanY = Math.max(0, gl.cameraSafePanY);
+                targetX = Math.max(-maxPanX, Math.min(maxPanX, this._aimOffsetX));
+                targetY = Math.max(-maxPanY, Math.min(maxPanY, this._aimOffsetY));
             }
         } else if (this._mode === 'focus') {
             targetZoom = this._aimActive ? 0.85 : 0.90;
@@ -163,6 +181,14 @@ export class LevelPovCamera extends Component {
         this._curOffX += (targetX - this._curOffX) * k;
         this._curOffY += (targetY - this._curOffY) * k;
         this._curZoom += (targetZoom - this._curZoom) * k;
+
+        if (this._mode === 'dynamic') {
+            const maxPanX = Math.max(0, gl.cameraSafePanX);
+            const maxPanY = Math.max(0, gl.cameraSafePanY);
+            this._curOffX = Math.max(-maxPanX, Math.min(maxPanX, this._curOffX));
+            this._curOffY = Math.max(-maxPanY, Math.min(maxPanY, this._curOffY));
+            this._curZoom = Math.max(1.0, this._curZoom);
+        }
 
         this._camNode.setPosition(
             this._basePos.x + this._curOffX,

@@ -166,29 +166,28 @@ export class MemeChainLink extends Component {
         this.node.addChild(beamNode);
         this._beamGfx = beamNode.addComponent(Graphics);
 
-        // Compact reusable "CHAIN ×N!" / "FULL CLEAR!!" badge shown on the active ready cluster
+        // Clean minimalist Balatro-style floating multiplier text ("×2", "×3", "CLEAR") — no tan box clutter
         const badge = new Node('ChainReadyBadge');
         badge.layer = this.node.layer;
         this.node.addChild(badge);
-        badge.addComponent(UITransform).setContentSize(112, 25);
-        badge.angle = -2.2;
-        const bg = badge.addComponent(Graphics);
-        SketchDraw.box(bg, -56, -12.5, 112, 25, SKETCH_YELLOW, 808, {
-            paperBase: false,
-            scribbleDensity: 8,
-            inkWidth: 2.0,
-            wobble: 1.5,
-        });
+        badge.addComponent(UITransform).setContentSize(96, 28);
+        badge.angle = 0;
         const txtNode = new Node('Txt');
         txtNode.layer = badge.layer;
         badge.addChild(txtNode);
-        txtNode.addComponent(UITransform).setContentSize(106, 24);
+        txtNode.addComponent(UITransform).setContentSize(96, 28);
         const lbl = txtNode.addComponent(Label);
-        lbl.fontSize = 13;
+        lbl.useSystemFont = true;
+        lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
+        lbl.isBold = true;
+        lbl.fontSize = 18;
         lbl.lineHeight = 24;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        SketchDraw.styleLabel(lbl, true);
+        lbl.color = new Color(255, 224, 102, 255);
+        lbl.enableOutline = true;
+        lbl.outlineColor = new Color(10, 14, 22, 210);
+        lbl.outlineWidth = 2.5;
         badge.active = false;
         this._readyBadge = badge;
         this._readyLabel = lbl;
@@ -697,8 +696,11 @@ export class MemeChainLink extends Component {
                 const s = 0.96 + pulse * 0.08;
                 this._readyBadge.setScale(s, s, 1);
                 this._readyLabel.string = bestChainCount >= list.length
-                    ? 'FULL CLEAR!!'
-                    : `CHAIN ×${bestChainCount}!`;
+                    ? 'CLEAR'
+                    : `×${bestChainCount}`;
+                this._readyLabel.color = bestChainCount >= list.length
+                    ? new Color(255, 232, 120, 255)
+                    : new Color(255, 255, 255, 245);
             } else {
                 this._readyBadge.active = false;
             }

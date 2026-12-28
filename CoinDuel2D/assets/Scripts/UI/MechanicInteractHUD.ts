@@ -110,8 +110,8 @@ export class MechanicInteractHUD extends Component {
         }
         if (this._scanWidget?.isValid) {
             const inset = HudSafeArea.insets();
-            // Ladder: SCAN takes CAM's bottom-right slot; Level Mode: it sits above CAM.
-            this._scanWidget.bottom = (on ? 18 : 18 + 46 + 10) + inset.bottom;
+            // Ladder: SCAN takes CAM's bottom-right slot; Level Mode: sits cleanly above CAM.
+            this._scanWidget.bottom = (on ? 26 : 26 + 36 + 8) + inset.bottom;
             this._scanWidget.updateAlignment();
         }
     }
@@ -128,6 +128,27 @@ export class MechanicInteractHUD extends Component {
         this._refreshShots();
     }
 
+    /** Draw a unified sleek dark translucent pill (consistent across SHOTS, BOOST, CAM, SCAN, PULL). */
+    private _drawDarkPill(
+        g: Graphics | null | undefined,
+        w: number,
+        h: number,
+        fill: Color,
+        border: Color,
+        lineWidth = 1.0,
+    ): void {
+        if (!g?.isValid) return;
+        const r = Math.round(h / 2);
+        g.clear();
+        g.fillColor = fill;
+        g.roundRect(-w / 2, -h / 2, w, h, r);
+        g.fill();
+        g.strokeColor = border;
+        g.lineWidth = lineWidth;
+        g.roundRect(-w / 2, -h / 2, w, h, r);
+        g.stroke();
+    }
+
     private _refreshShots(): void {
         if (!this._shotsPill?.isValid || !this._shotsLbl?.isValid) return;
         const show = this._shotsBudget > 0;
@@ -135,18 +156,16 @@ export class MechanicInteractHUD extends Component {
         if (!show) return;
         const left = Math.max(0, this._shotsBudget - this._shotsUsed);
         this._shotsLbl.string = `SHOTS ${left}/${this._shotsBudget}`;
-        const g = this._shotsPill.getComponent(Graphics);
-        if (g) {
-            ScMobileTheme.drawCard(
-                g,
-                104,
-                46,
-                16,
-                left <= 1 ? ScMobileTheme.RED : ScMobileTheme.NAVY_CARD,
-                left <= 1 ? ScMobileTheme.WHITE : ScMobileTheme.BLUE_GLOW,
-                1.8,
-            );
-        }
+        const low = left <= 1;
+        this._drawDarkPill(
+            this._shotsPill.getComponent(Graphics),
+            102,
+            32,
+            low ? new Color(110, 26, 30, 210) : new Color(14, 18, 28, 192),
+            low ? new Color(245, 112, 108, 190) : new Color(255, 255, 255, 42),
+            1.1,
+        );
+        this._shotsLbl.color = low ? new Color(255, 214, 210, 248) : new Color(224, 234, 248, 232);
         if (this._shotsUsed > 0) UITweens.punch(this._shotsPill, 1.08, 0.12);
     }
 
@@ -232,27 +251,30 @@ export class MechanicInteractHUD extends Component {
 
     private _buildButtons(): void {
         const inset = HudSafeArea.insets();
+        const safeBottom = 26 + inset.bottom;
+        const safeRight = 16 + inset.right;
+        const safeLeft = 16 + inset.left;
 
-        // 1. Bottom-right CAM POV toggle (phone thumb-friendly 94x46)
+        // 1. Bottom-right CAM POV toggle (sleek dark translucent pill, safe from bottom edge)
         const cam = new Node('BtnLevelPov');
         cam.layer = this.node.layer;
         this.node.addChild(cam);
-        const cw = 94;
-        const ch = 46;
+        const cw = 88;
+        const ch = 36;
         cam.addComponent(UITransform).setContentSize(cw, ch);
         const cwgt = cam.addComponent(Widget);
         cwgt.isAlignBottom = true;
         cwgt.isAbsoluteBottom = true;
-        cwgt.bottom = 18 + inset.bottom;
+        cwgt.bottom = safeBottom;
         cwgt.isAlignRight = true;
         cwgt.isAbsoluteRight = true;
-        cwgt.right = 18 + inset.right;
+        cwgt.right = safeRight;
         cwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         cwgt.updateAlignment();
         cam.angle = 0;
         const cg = cam.addComponent(Graphics);
-        ScMobileTheme.drawCard(cg, cw, ch, 16, ScMobileTheme.NAVY_CARD, ScMobileTheme.BLUE, 1.8);
-        this._camLbl = this._makeLabel(cam, 0, 0, cw - 8, 14, ScMobileTheme.WHITE);
+        this._drawDarkPill(cg, cw, ch, new Color(14, 18, 28, 192), new Color(255, 255, 255, 42));
+        this._camLbl = this._makeLabel(cam, 0, 0, cw - 8, 12, new Color(224, 234, 248, 232));
         cam.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             Haptics.tap();
@@ -271,26 +293,26 @@ export class MechanicInteractHUD extends Component {
         }, this);
         this._camBtn = cam;
 
-        // 1b. Hitbox Scanner ("School Ruler / X-Ray") toggle right above CAM
+        // 1b. Low-contrast Hitbox Scanner text toggle (above CAM in Level Mode, bottom-right in Ladder)
         const scan = new Node('BtnHitboxScan');
         scan.layer = this.node.layer;
         this.node.addChild(scan);
-        const sw = 94;
-        const sh = 40;
+        const sw = 76;
+        const sh = 32;
         scan.addComponent(UITransform).setContentSize(sw, sh);
         const scwgt = scan.addComponent(Widget);
         scwgt.isAlignBottom = true;
         scwgt.isAbsoluteBottom = true;
-        scwgt.bottom = 18 + ch + 10 + inset.bottom;
+        scwgt.bottom = safeBottom + ch + 8;
         scwgt.isAlignRight = true;
         scwgt.isAbsoluteRight = true;
-        scwgt.right = 18 + inset.right;
+        scwgt.right = safeRight;
         scwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         scwgt.updateAlignment();
         scan.angle = 0;
         scan.addComponent(Graphics);
         this._scanWidget = scwgt;
-        this._scanLbl = this._makeLabel(scan, 0, 0, sw - 8, 14, ScMobileTheme.WHITE);
+        this._scanLbl = this._makeLabel(scan, 0, 0, sw - 6, 12, new Color(216, 226, 240, 200));
         scan.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             this._scannerOn = !this._scannerOn;
@@ -309,26 +331,25 @@ export class MechanicInteractHUD extends Component {
         }, this);
         this._scanBtn = scan;
 
-        // 2. Bottom-right BOOST +35% active ability button (sits cleanly left of CAM)
+        // 2. Bottom-right BOOST +35% active ability pill (sits cleanly left of CAM)
         const boost = new Node('BtnChainBoost');
         boost.layer = this.node.layer;
         this.node.addChild(boost);
-        const bw = 114;
-        const bh = 46;
+        const bw = 102;
+        const bh = 36;
         boost.addComponent(UITransform).setContentSize(bw, bh);
         const bwgt = boost.addComponent(Widget);
         bwgt.isAlignBottom = true;
         bwgt.isAbsoluteBottom = true;
-        bwgt.bottom = 18 + inset.bottom;
+        bwgt.bottom = safeBottom;
         bwgt.isAlignRight = true;
         bwgt.isAbsoluteRight = true;
-        bwgt.right = 18 + cw + 12 + inset.right;
+        bwgt.right = safeRight + cw + 8;
         bwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         bwgt.updateAlignment();
         boost.angle = 0;
-        const bg = boost.addComponent(Graphics);
-        ScMobileTheme.drawCard(bg, bw, bh, 16, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
-        this._boostLbl = this._makeLabel(boost, 0, 0, bw - 8, 14, ScMobileTheme.WHITE);
+        boost.addComponent(Graphics);
+        this._boostLbl = this._makeLabel(boost, 0, 0, bw - 8, 12, new Color(224, 234, 248, 232));
         boost.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             if (this._boostActive) return;
@@ -357,23 +378,23 @@ export class MechanicInteractHUD extends Component {
         }, this);
         this._boostBtn = boost;
 
-        // 3. Shot budget pill stacked cleanly above BOOST (prevents overlap with bottom-center Skip in portrait)
+        // 3. Shot budget pill stacked cleanly above BOOST
         const shots = new Node('ShotBudgetPill');
         shots.layer = this.node.layer;
         this.node.addChild(shots);
-        shots.addComponent(UITransform).setContentSize(114, 40);
+        shots.addComponent(UITransform).setContentSize(102, 32);
         const swgt = shots.addComponent(Widget);
         swgt.isAlignBottom = true;
         swgt.isAbsoluteBottom = true;
-        swgt.bottom = 18 + bh + 10 + inset.bottom;
+        swgt.bottom = safeBottom + bh + 8;
         swgt.isAlignRight = true;
         swgt.isAbsoluteRight = true;
-        swgt.right = 18 + cw + 12 + inset.right;
+        swgt.right = safeRight + cw + 8;
         swgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         swgt.updateAlignment();
         shots.angle = 0;
         shots.addComponent(Graphics);
-        this._shotsLbl = this._makeLabel(shots, 0, 0, 96, 14, ScMobileTheme.WHITE);
+        this._shotsLbl = this._makeLabel(shots, 0, 0, 92, 12, new Color(224, 234, 248, 232));
         shots.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             this.showInspector(
@@ -386,25 +407,25 @@ export class MechanicInteractHUD extends Component {
         this._shotsPill = shots;
         this._refreshShots();
 
-        // 4. Bottom-left Control Mode toggle (PULL slingshot vs PUSH swipe-to-aim) — works in both Level & Ladder Mode
+        // 4. Bottom-left sleek dark translucent Control Mode toggle (PULL / PUSH)
         const ctrl = new Node('BtnControlMode');
         ctrl.layer = this.node.layer;
         this.node.addChild(ctrl);
-        const mw = 96;
-        const mh = 40;
+        const mw = 78;
+        const mh = 36;
         ctrl.addComponent(UITransform).setContentSize(mw, mh);
         const mwgt = ctrl.addComponent(Widget);
         mwgt.isAlignBottom = true;
         mwgt.isAbsoluteBottom = true;
-        mwgt.bottom = 18 + inset.bottom;
+        mwgt.bottom = safeBottom;
         mwgt.isAlignLeft = true;
         mwgt.isAbsoluteLeft = true;
-        mwgt.left = 18 + inset.left;
+        mwgt.left = safeLeft;
         mwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         mwgt.updateAlignment();
         ctrl.angle = 0;
         ctrl.addComponent(Graphics);
-        this._ctrlLbl = this._makeLabel(ctrl, 0, 0, mw - 8, 14, ScMobileTheme.WHITE);
+        this._ctrlLbl = this._makeLabel(ctrl, 0, 0, mw - 6, 12, new Color(224, 234, 248, 225));
         ctrl.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             const next = CoinController.toggleControlMode();
@@ -427,23 +448,29 @@ export class MechanicInteractHUD extends Component {
         const card = new Node('MechanicInspectCard');
         card.layer = this.node.layer;
         this.node.addChild(card);
-        const w = 290;
-        const h = 64;
+        const w = 276;
+        const h = 58;
         card.addComponent(UITransform).setContentSize(w, h);
         const wgt = card.addComponent(Widget);
         wgt.isAlignBottom = true;
         wgt.isAbsoluteBottom = true;
-        wgt.bottom = 18 + inset.bottom;
+        wgt.bottom = 26 + 36 + 10 + inset.bottom;
         wgt.isAlignLeft = true;
         wgt.isAbsoluteLeft = true;
-        wgt.left = 78 + inset.left; // sits right next to bottom-left "?" button
+        wgt.left = 16 + inset.left;
         wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         wgt.updateAlignment();
         card.angle = 0;
         const g = card.addComponent(Graphics);
-        ScMobileTheme.drawCard(g, w, h, 16, ScMobileTheme.NAVY_DEEP, ScMobileTheme.BLUE, 1.8, ScMobileTheme.EMERALD);
-        this._inspectTitle = this._makeLabel(card, 0, 14, w - 18, 14, ScMobileTheme.EMERALD);
-        this._inspectDesc = this._makeLabel(card, 0, -10, w - 18, 12, ScMobileTheme.WHITE);
+        g.fillColor = new Color(12, 16, 24, 212);
+        g.roundRect(-w / 2, -h / 2, w, h, 14);
+        g.fill();
+        g.strokeColor = new Color(255, 255, 255, 42);
+        g.lineWidth = 1.0;
+        g.roundRect(-w / 2, -h / 2, w, h, 14);
+        g.stroke();
+        this._inspectTitle = this._makeLabel(card, 0, 12, w - 18, 13, new Color(110, 242, 182, 248));
+        this._inspectDesc = this._makeLabel(card, 0, -10, w - 18, 11, new Color(224, 234, 248, 232));
         this._inspectDesc.enableWrapText = true;
         this._inspectDesc.overflow = Label.Overflow.SHRINK;
         card.active = false;
@@ -452,25 +479,28 @@ export class MechanicInteractHUD extends Component {
 
     private _refreshButtons(forcedMode?: LevelPovMode): void {
         const mode = forcedMode ?? LevelPovCamera.instance?.mode ?? 'dynamic';
-        if (this._camLbl?.isValid) {
+        if (this._camLbl?.isValid && this._camBtn?.isValid) {
             this._camLbl.string = mode === 'dynamic' ? 'CAM: DYN' : mode === 'focus' ? 'CAM: ZOOM' : 'CAM: TOP';
+            this._drawDarkPill(
+                this._camBtn.getComponent(Graphics),
+                88,
+                36,
+                mode === 'focus' ? new Color(24, 56, 44, 196) : new Color(14, 18, 28, 192),
+                mode === 'focus' ? new Color(76, 214, 146, 150) : new Color(255, 255, 255, 42),
+            );
+            this._camLbl.color = mode === 'focus' ? new Color(132, 242, 186, 240) : new Color(224, 234, 248, 232);
         }
         if (this._scanLbl?.isValid && this._scanBtn?.isValid) {
             const on = this._scannerOn || (!this._ladderMode && mode === 'focus');
-            this._scanLbl.string = on ? 'SCAN: ON' : 'SCAN';
-            const sg = this._scanBtn.getComponent(Graphics);
-            if (sg) {
-                ScMobileTheme.drawCard(
-                    sg,
-                    94,
-                    40,
-                    14,
-                    on ? ScMobileTheme.EMERALD : ScMobileTheme.NAVY_CARD,
-                    on ? ScMobileTheme.WHITE : ScMobileTheme.BLUE,
-                    1.8,
-                );
-            }
-            this._scanLbl.color = on ? ScMobileTheme.INK : ScMobileTheme.WHITE;
+            this._scanLbl.string = on ? 'SCAN ✓' : 'SCAN';
+            this._drawDarkPill(
+                this._scanBtn.getComponent(Graphics),
+                76,
+                32,
+                on ? new Color(24, 56, 44, 196) : new Color(14, 18, 28, 168),
+                on ? new Color(76, 214, 146, 150) : new Color(255, 255, 255, 36),
+            );
+            this._scanLbl.color = on ? new Color(132, 242, 186, 240) : new Color(210, 220, 235, 195);
         }
         if (this._boostLbl?.isValid && this._boostBtn?.isValid) {
             const ready = this._boostMeter >= this._boostNeed;
@@ -480,37 +510,36 @@ export class MechanicInteractHUD extends Component {
                     ? 'BOOST +35%'
                     : `BOOST ${this._boostMeter}/${this._boostNeed}`;
             const op = this._boostBtn.getComponent(UIOpacity) ?? this._boostBtn.addComponent(UIOpacity);
-            op.opacity = this._boostActive || ready ? 255 : 165;
-            const g = this._boostBtn.getComponent(Graphics);
-            if (g) {
-                ScMobileTheme.drawCard(
-                    g,
-                    114,
-                    46,
-                    16,
-                    this._boostActive ? ScMobileTheme.EMERALD : ready ? ScMobileTheme.BLUE : ScMobileTheme.NAVY_CARD,
-                    this._boostActive ? ScMobileTheme.WHITE : ready ? ScMobileTheme.EMERALD : ScMobileTheme.BLUE,
-                    1.8,
-                );
-            }
-            this._boostLbl.color = this._boostActive ? ScMobileTheme.INK : ScMobileTheme.WHITE;
+            op.opacity = this._boostActive || ready ? 255 : 210;
+            this._drawDarkPill(
+                this._boostBtn.getComponent(Graphics),
+                102,
+                36,
+                this._boostActive
+                    ? new Color(24, 78, 56, 224)
+                    : ready
+                        ? new Color(22, 56, 48, 212)
+                        : new Color(14, 18, 28, 192),
+                this._boostActive || ready
+                    ? new Color(76, 224, 156, 180)
+                    : new Color(255, 255, 255, 42),
+                this._boostActive || ready ? 1.3 : 1.0,
+            );
+            this._boostLbl.color = (this._boostActive || ready)
+                ? new Color(146, 248, 196, 250)
+                : new Color(216, 226, 240, 215);
         }
         if (this._ctrlLbl?.isValid && this._ctrlBtn?.isValid) {
             const isPush = CoinController.controlMode === 'push';
-            this._ctrlLbl.string = isPush ? 'PUSH ↗' : 'PULL ↙';
-            const cg = this._ctrlBtn.getComponent(Graphics);
-            if (cg) {
-                ScMobileTheme.drawCard(
-                    cg,
-                    96,
-                    40,
-                    14,
-                    isPush ? ScMobileTheme.EMERALD : ScMobileTheme.NAVY_CARD,
-                    isPush ? ScMobileTheme.WHITE : ScMobileTheme.BLUE,
-                    1.8,
-                );
-            }
-            this._ctrlLbl.color = isPush ? ScMobileTheme.INK : ScMobileTheme.WHITE;
+            this._ctrlLbl.string = isPush ? 'PUSH ↗' : 'PULL ✓';
+            this._drawDarkPill(
+                this._ctrlBtn.getComponent(Graphics),
+                78,
+                36,
+                isPush ? new Color(24, 56, 44, 196) : new Color(14, 18, 28, 192),
+                isPush ? new Color(76, 214, 146, 150) : new Color(255, 255, 255, 42),
+            );
+            this._ctrlLbl.color = isPush ? new Color(132, 242, 186, 240) : new Color(224, 234, 248, 232);
         }
     }
 
