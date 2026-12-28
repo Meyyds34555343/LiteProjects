@@ -21,19 +21,21 @@
   <style>
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      background: #061854; overflow: hidden;
-      font-family: Segoe UI, -apple-system, Roboto, sans-serif;
+      background: #111; overflow: hidden;
+      font-family: Segoe UI, Roboto, sans-serif;
     }
     #GameDiv, #Cocos3dGameContainer, #GameCanvas {
       width: 100% !important;
       height: 100% !important;
       display: block;
+      min-width: 320px;
+      min-height: 240px;
     }
     #bootOverlay {
       position: fixed; inset: 0; z-index: 9999;
       display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
-      background: #061854; color: #eef4ff; gap: 14px; text-align: center;
-      padding-bottom: 14vh;
+      background: #141414; color: #eee; gap: 14px; text-align: center;
+      padding-bottom: 12vh;
     }
     #bootOverlay .title {
       position: absolute; top: 18vh; left: 0; right: 0;
@@ -131,13 +133,23 @@
 
       function ensureCanvasSize() {
         try {
-          var vv = window.visualViewport;
-          var w = Math.max((vv && vv.width) || 0, window.innerWidth || 0, 320) | 0;
-          var h = Math.max((vv && vv.height) || 0, window.innerHeight || 0, 480) | 0;
+          var host = document.getElementById('GameDiv') || document.body;
+          var rect = host.getBoundingClientRect();
+          // Inside a small itch iframe the host can measure 0, and Cocos then
+          // never finishes game.init(). Prefer any non-zero measurement and only
+          // fall back to a fixed size as a last resort.
+          var w = Math.max(rect.width || 0, window.innerWidth || 0, 1) | 0;
+          var h = Math.max(rect.height || 0, window.innerHeight || 0, 1) | 0;
+          if (w < 32) w = 640;
+          if (h < 32) h = 360;
           canvas.style.width = w + 'px';
           canvas.style.height = h + 'px';
           canvas.width = w;
           canvas.height = h;
+          if (host.style) {
+            host.style.minWidth = w + 'px';
+            host.style.minHeight = h + 'px';
+          }
         } catch (_) {}
       }
 
@@ -200,6 +212,15 @@
           scene = director && director.getScene ? director.getScene() : null;
         } catch (_) {}
         if (scene && scene.children && scene.children.length > 0) {
+          // The scene Canvas uses a full-stretch Widget, so the engine's design
+          // resolution is ignored and the world grows taller than 1280x720 in a
+          // portrait iframe. Re-apply the design size with SHOW_ALL so the whole
+          // menu always fits instead of being pushed off screen.
+          try {
+            if (engine.view && engine.view.setDesignResolutionSize) {
+              engine.view.setDesignResolutionSize(1280, 720, 2 /* SHOW_ALL */);
+            }
+          } catch (_) {}
           setMsg('Ready: ' + (scene.name || 'scene'));
           hideOverlay();
           return;
@@ -278,10 +299,10 @@
       } else {
         window.addEventListener('DOMContentLoaded', function () { setTimeout(autoBoot, 0); });
       }
-      // Safety net: if the overlay is still on screen after 45s (slow mobile network), surface Retry.
+      // Safety net: if the overlay is still on screen after 20s, surface Retry.
       setTimeout(function () {
-        if (overlay.parentNode) showErr(new Error('Boot timed out after 45s.'));
-      }, 45000);
+        if (overlay.parentNode) showErr(new Error('Boot timed out after 20s.'));
+      }, 20000);
 
       window.addEventListener('resize', ensureCanvasSize);
       ensureCanvasSize();

@@ -232,11 +232,12 @@ export class LadderManager extends Component {
         this._spawnBoard();
         this._lastThunderShot = -1;
         this._planThunder();
-        // Decorative disaster scenery behind the board for this rank (editable per tier in the web editor).
+        // Interactive disaster scenery behind the board (always includes interactive volcano + tier scenery).
         const world = this._gl.node.parent;
         if (world?.isValid) {
             const apron = world.getChildByName('TableApron') ?? world.getChildByName('TableGreen');
-            DisasterBackdrop.show(world, this._tier?.scenery ?? [], apron ? Math.max(0, apron.getSiblingIndex()) : 0);
+            const scenery = Array.from(new Set(['volcano', ...(this._tier?.scenery ?? [])]));
+            DisasterBackdrop.show(world, scenery, apron ? Math.max(0, apron.getSiblingIndex()) : 0);
         }
         // _state starts as 'ended' (nothing to update before setup); _beginTurn ignores ended matches.
         this._state = 'resolving';

@@ -12,6 +12,7 @@ import { TargetIndicator } from './Effects/TargetIndicator';
 import { Haptics } from './UI/Haptics';
 import { Graphics, Widget } from 'cc';
 import { ScMobileTheme } from './UI/ScMobileTheme';
+import { SpringMotion, SpringMotionDriver } from './UI/SpringMotion';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIManager')
@@ -280,16 +281,24 @@ export class UIManager extends Component {
         });
     }
 
+    private _scoreTicker: SpringMotionDriver | null = null;
+
     public setScore(score: number, multiplier: number = 1): void {
         const gain = score - this._shownScore;
         this._shownScore = score;
-        const shown = Number.isInteger(score) ? String(score) : score.toFixed(1);
         const rate = Number.isInteger(multiplier) ? String(multiplier) : multiplier.toFixed(1);
         if (!this.labelScore) return;
-        this.labelScore.string = multiplier > 1 ? `${shown}  x${rate}` : shown;
-        this.labelScore.color = multiplier > 1
-            ? ScMobileTheme.GOLD
-            : ScMobileTheme.WHITE;
+        const baseColor = multiplier > 1 ? ScMobileTheme.GOLD : ScMobileTheme.WHITE;
+        const fmt = (v: number) => {
+            const shown = Number.isInteger(score) ? String(Math.round(v)) : v.toFixed(1);
+            return multiplier > 1 ? `${shown}  x${rate}` : shown;
+        };
+        if (!this._scoreTicker?.isValid) {
+            this._scoreTicker = SpringMotion.bindTicker(this.labelScore.node, this.labelScore, score, fmt, baseColor);
+        } else {
+            this._scoreTicker.bindTicker(this.labelScore, this._shownScore - gain, fmt, baseColor);
+            this._scoreTicker.rollTickerTo(score, 0.2);
+        }
         if (gain > 0) this._popScore(gain);
     }
 

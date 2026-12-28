@@ -8,6 +8,7 @@ import { UITweens } from './UITweens';
 import { LevelPovCamera, LevelPovMode } from './LevelPovCamera';
 import { MemeChainLink } from '../Meme/MemeChainLink';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
+import { CoinController } from '../CoinController';
 
 const { ccclass } = _decorator;
 
@@ -30,6 +31,8 @@ export class MechanicInteractHUD extends Component {
     private _scanBtn: Node | null = null;
     private _scanLbl: Label | null = null;
     private _scannerOn = false;
+    private _ctrlBtn: Node | null = null;
+    private _ctrlLbl: Label | null = null;
     private _boostBtn: Node | null = null;
     private _boostLbl: Label | null = null;
     private _boostMeter = 0;
@@ -152,6 +155,7 @@ export class MechanicInteractHUD extends Component {
         const out: Node[] = [];
         if (this._camBtn?.isValid) out.push(this._camBtn);
         if (this._scanBtn?.isValid) out.push(this._scanBtn);
+        if (this._ctrlBtn?.isValid) out.push(this._ctrlBtn);
         if (this._boostBtn?.isValid) out.push(this._boostBtn);
         if (this._shotsPill?.isValid) out.push(this._shotsPill);
         return out;
@@ -381,6 +385,41 @@ export class MechanicInteractHUD extends Component {
         shots.active = false;
         this._shotsPill = shots;
         this._refreshShots();
+
+        // 4. Bottom-left Control Mode toggle (PULL slingshot vs PUSH swipe-to-aim) — works in both Level & Ladder Mode
+        const ctrl = new Node('BtnControlMode');
+        ctrl.layer = this.node.layer;
+        this.node.addChild(ctrl);
+        const mw = 96;
+        const mh = 40;
+        ctrl.addComponent(UITransform).setContentSize(mw, mh);
+        const mwgt = ctrl.addComponent(Widget);
+        mwgt.isAlignBottom = true;
+        mwgt.isAbsoluteBottom = true;
+        mwgt.bottom = 18 + inset.bottom;
+        mwgt.isAlignLeft = true;
+        mwgt.isAbsoluteLeft = true;
+        mwgt.left = 18 + inset.left;
+        mwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        mwgt.updateAlignment();
+        ctrl.angle = 0;
+        ctrl.addComponent(Graphics);
+        this._ctrlLbl = this._makeLabel(ctrl, 0, 0, mw - 8, 14, ScMobileTheme.WHITE);
+        ctrl.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            const next = CoinController.toggleControlMode();
+            Haptics.tap();
+            UITweens.punch(ctrl, 1.1, 0.12);
+            this._refreshButtons();
+            this.showInspector(
+                next === 'push' ? 'PUSH MODE · SWIPE' : 'PULL MODE · SLINGSHOT',
+                next === 'push'
+                    ? 'Swipe toward where you want the coin to go!'
+                    : 'Pull back like a slingshot to aim and launch.',
+                2.2,
+            );
+        }, this);
+        this._ctrlBtn = ctrl;
     }
 
     private _buildInspector(): void {
@@ -455,6 +494,23 @@ export class MechanicInteractHUD extends Component {
                 );
             }
             this._boostLbl.color = this._boostActive ? ScMobileTheme.INK : ScMobileTheme.WHITE;
+        }
+        if (this._ctrlLbl?.isValid && this._ctrlBtn?.isValid) {
+            const isPush = CoinController.controlMode === 'push';
+            this._ctrlLbl.string = isPush ? 'PUSH ↗' : 'PULL ↙';
+            const cg = this._ctrlBtn.getComponent(Graphics);
+            if (cg) {
+                ScMobileTheme.drawCard(
+                    cg,
+                    96,
+                    40,
+                    14,
+                    isPush ? ScMobileTheme.EMERALD : ScMobileTheme.NAVY_CARD,
+                    isPush ? ScMobileTheme.WHITE : ScMobileTheme.BLUE,
+                    1.8,
+                );
+            }
+            this._ctrlLbl.color = isPush ? ScMobileTheme.INK : ScMobileTheme.WHITE;
         }
     }
 

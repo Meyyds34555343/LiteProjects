@@ -19,6 +19,8 @@ import { CoinMedallionFrame } from './CoinMedallionFrame';
 import { Haptics } from './Haptics';
 import { KidArt } from './KidArt';
 import { ScMobileTheme } from './ScMobileTheme';
+import { SpringMotion } from './SpringMotion';
+import { CoinController } from '../CoinController';
 import { UITweens } from './UITweens';
 
 const { ccclass } = _decorator;
@@ -34,6 +36,13 @@ const C_INK = new Color(15, 27, 61, 255);           // #0F1B3D
 const C_MUTED = new Color(102, 116, 148, 255);      // #667494
 const C_BORDER = new Color(218, 226, 240, 255);     // #DAE2F0
 const C_GOLD = new Color(255, 206, 56, 255);
+// Coinbase Wallet dark-mode surface palette
+const C_DARK_BG = new Color(10, 12, 16, 255);       // #0A0C10
+const C_DARK_CARD = new Color(24, 28, 38, 255);     // #181C26
+const C_DARK_BORDER = new Color(44, 52, 68, 255);   // #2C3444
+const C_DARK_INK = new Color(244, 247, 252, 255);   // #F4F7FC
+const C_DARK_MUTED = new Color(148, 160, 184, 255); // #94A0B8
+const UI_THEME_STORAGE_KEY = 'coinduel_ui_theme_v1';
 
 export interface BankingShellCallbacks {
     isLadderUnlocked: () => boolean;
@@ -61,7 +70,41 @@ export class BankingShellUI extends Component {
     private _screen: ShellScreen = 'home';
     private _onboardStep = 0;
     private _selectedStarter: StarterCoinId = 'pepe';
-    private _toastText = '';
+    private _lastDisplayedCdu = -1;
+
+    private _isDarkTheme(): boolean {
+        try {
+            return typeof localStorage !== 'undefined' && localStorage.getItem(UI_THEME_STORAGE_KEY) === 'dark';
+        } catch {
+            return false;
+        }
+    }
+
+    private _toggleTheme(): boolean {
+        const nextDark = !this._isDarkTheme();
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(UI_THEME_STORAGE_KEY, nextDark ? 'dark' : 'light');
+            }
+        } catch { /* ignore */ }
+        return nextDark;
+    }
+
+    private _themeColors() {
+        const dark = this._isDarkTheme();
+        return {
+            dark,
+            bg: dark ? C_DARK_BG : C_WHITE,
+            card: dark ? C_DARK_CARD : C_BG_LIGHT,
+            border: dark ? C_DARK_BORDER : C_BORDER,
+            ink: dark ? C_DARK_INK : C_INK,
+            muted: dark ? C_DARK_MUTED : C_MUTED,
+            starBg: dark ? new Color(24, 42, 82, 255) : new Color(235, 243, 255, 255),
+            starBorder: dark ? new Color(46, 86, 168, 255) : new Color(196, 220, 255, 255),
+            starText: dark ? new Color(138, 192, 255, 255) : C_BLUE,
+            emeraldText: dark ? C_EMERALD : ScMobileTheme.EMERALD_DARK,
+        };
+    }
 
     public get isVaultOpen(): boolean {
         return this._screen === 'vault';
@@ -126,16 +169,14 @@ export class BankingShellUI extends Component {
     };
 
     private _showToast(msg: string): void {
-        this._toastText = msg;
-        this._rebuild();
-        this.unschedule(this._clearToast);
-        this.scheduleOnce(this._clearToast, 2.2);
+        if (!this._root?.isValid) return;
+        const vis = view.getVisibleSize();
+        const W = Math.max(360, Math.round(vis.width));
+        const H = Math.max(540, Math.round(vis.height));
+        const tw = Math.min(W - 36, 380);
+        // Pooled, non-blocking toast: players can immediately tap/swipe while it settles!
+        SpringMotion.showPooledToast(this._root, msg, 0, -H / 2 + 104, tw, 1.9);
     }
-
-    private _clearToast = (): void => {
-        this._toastText = '';
-        if (this.node?.isValid && this._root?.isValid) this._rebuild();
-    };
 
     private _rebuild(): void {
         const root = this._root;
@@ -180,12 +221,6 @@ export class BankingShellUI extends Component {
         } else {
             this._buildHome(root, W, H, cardW);
             this._buildBottomNav(root, W, H, 'home');
-        }
-
-        if (this._toastText) {
-            const toast = this._makeNode(root, 'Toast', Math.min(cardW, 380), 42, 0, -H / 2 + 106);
-            this._drawRoundBox(toast, Math.min(cardW, 380), 42, 21, new Color(15, 27, 61, 238), C_EMERALD, 1.8);
-            this._addLabel(toast, this._toastText, 16, C_WHITE, true, Math.min(cardW, 360), 36);
         }
     }
 
@@ -382,255 +417,579 @@ export class BankingShellUI extends Component {
         const eqLv = save.levels[equipped.id] ?? 1;
         const stars = CampaignProgress.getTotalStars();
         const ladderOpen = this._callbacks?.isLadderUnlocked() ?? false;
+        const isPush = CoinController.controlMode === 'push';
+        const th = this._themeColors();
 
-        // 1. Top SC Mobile Navy Header using real Scenario-generated sc_header_bg.png
-        const hdrH = Math.min(360, Math.round(H * 0.34));
-        const hdr = this._makeNode(root, 'TopHeader', W, hdrH, 0, H / 2 - hdrH / 2);
-        const hg = hdr.addComponent(Graphics);
-        hg.fillColor = C_NAVY_DEEP;
-        hg.rect(-W / 2, -hdrH / 2, W, hdrH);
-        hg.fill();
-        ScMobileTheme.attachBgSprite(hdr, ScMobileTheme.HEADER_BG, W, hdrH);
+        // Clean Coinbase light or Coinbase Wallet dark surface.
+        const bg = this._makeNode(root, 'HomeLightSurface', W, H, 0, 0);
+        const bgG = bg.addComponent(Graphics);
+        bgG.fillColor = th.bg;
+        bgG.rect(-W / 2, -H / 2, W, H);
+        bgG.fill();
 
-        // Top brand row: small gold medallion + "CoinDuel" / "PLAY · EARN · LEVEL UP"
-        const brandY = hdrH / 2 - 44;
-        const logoCoin = this._makeNode(hdr, 'LogoCoin', 52, 52, -cardW / 2 + 34, brandY);
-        this._attachMedallionSprite(logoCoin, 'red', 50);
+        // 1. Compact Top Utility Bar (brand left · theme pill + star reward pill + Pull/Push pill right)
+        const topY = H / 2 - 54;
+        const logoCoin = this._makeNode(root, 'LogoCoin', 38, 38, -cardW / 2 + 20, topY);
+        this._attachMedallionSprite(logoCoin, equipped.color, 36);
 
-        const brandTxt = this._makeNode(hdr, 'BrandRow', cardW - 90, 48, 28, brandY);
-        this._addLabel(brandTxt, 'CoinDuel\nPLAY · EARN · LEVEL UP', 20, C_WHITE, true, cardW - 90, 46, Label.HorizontalAlign.LEFT);
+        const brandTxt = this._makeNode(root, 'BrandRow', 160, 34, -cardW / 2 + 126, topY);
+        this._addLabel(brandTxt, 'CoinDuel', 22, th.ink, true, 160, 32, Label.HorizontalAlign.LEFT);
 
-        const portLbl = this._makeNode(hdr, 'PortLbl', cardW, 24, 0, brandY - 58);
-        this._addLabel(portLbl, 'Total Portfolio', 16, new Color(185, 208, 248, 255), false, cardW, 22, Label.HorizontalAlign.LEFT);
-
-        const balRow = this._makeNode(hdr, 'Balance', cardW, 54, 0, brandY - 98);
-        this._addLabel(balRow, `${save.cdu.toLocaleString()} CDU`, 42, C_WHITE, true, cardW, 50, Label.HorizontalAlign.LEFT);
-
-        // Emerald growth/shard pill
-        const pillW = Math.min(cardW, 330);
-        const pill = this._makeNode(hdr, 'ShardPill', pillW, 34, -cardW / 2 + pillW / 2, brandY - 144);
-        this._drawRoundBox(pill, pillW, 34, 17, new Color(14, 128, 82, 220), new Color(56, 210, 0, 180), 1.4);
-        this._addLabel(
-            pill,
-            `◆ ${save.shards} Shards  ·  ★ ${stars}/36 Stars  ·  Lv.${eqLv}`,
-            14,
-            new Color(142, 255, 162, 255),
-            true,
-            pillW - 16,
-            28,
+        // Right-aligned control mode pill (PULL ↙ / PUSH ↗)
+        const ctrlW = 100;
+        const ctrlH = 34;
+        const ctrlX = cardW / 2 - ctrlW / 2;
+        const ctrlBtn = this._makeButton(
+            root,
+            isPush ? 'PUSH ↗' : 'PULL ↙',
+            ctrlW,
+            ctrlH,
+            ctrlX,
+            topY,
+            isPush ? C_EMERALD : th.card,
+            isPush ? C_INK : th.ink,
+            13,
+            () => {
+                Haptics.tap();
+                const next = CoinController.toggleControlMode();
+                SpringMotion.showPooledToast(
+                    this.node,
+                    next === 'push' ? 'Push Mode: Swipe toward target' : 'Pull Mode: Slingshot drag back',
+                    0,
+                    H / 2 - 110,
+                    Math.min(cardW, 380),
+                    1.8,
+                );
+                this._rebuild();
+            },
         );
-
-        // 2. Equipped Coin Virtual Debit Card using real Scenario-generated sc_debit_card_bg.png
-        const eqCardH = Math.min(208, Math.round(cardW * 0.41));
-        const deckY = H / 2 - hdrH - eqCardH * 0.22;
-        const eqCard = this._makeNode(root, 'EquippedCard', cardW, eqCardH, 0, deckY);
-        this._drawRoundBox(eqCard, cardW, eqCardH, 22, C_NAVY_CARD, C_BLUE, 2);
-        ScMobileTheme.attachBgSprite(eqCard, ScMobileTheme.DEBIT_CARD_BG, cardW, eqCardH, () => {
-            const g = eqCard.getComponent(Graphics);
-            if (g?.isValid) g.clear();
-        });
-
-        const cardTitle = this._makeNode(eqCard, 'CardTitle', cardW * 0.52, 52, -cardW * 0.16, eqCardH / 2 - 44);
-        this._addLabel(
-            cardTitle,
-            `CoinDuel\n${equipped.name} · LV.${eqLv}`,
+        this._drawRoundBox(
+            ctrlBtn,
+            ctrlW,
+            ctrlH,
             17,
-            C_WHITE,
+            isPush ? C_EMERALD : th.card,
+            isPush ? ScMobileTheme.EMERALD_DARK : th.border,
+            1.4,
+        );
+
+        // Star milestone pill beside control toggle
+        const starW = 94;
+        const starH = 34;
+        const starX = ctrlX - ctrlW / 2 - 8 - starW / 2;
+        const starBtn = this._makeButton(
+            root,
+            `★ ${stars}/36`,
+            starW,
+            starH,
+            starX,
+            topY,
+            th.starBg,
+            th.starText,
+            13,
+            () => {
+                this._callbacks?.onPlayLevel();
+            },
+        );
+        this._drawRoundBox(starBtn, starW, starH, 17, th.starBg, th.starBorder, 1.2);
+
+        // Light / Dark theme toggle pill (Coinbase Light vs Coinbase Wallet Dark)
+        const themeW = 36;
+        const themeH = 34;
+        const themeX = starX - starW / 2 - 8 - themeW / 2;
+        const themeBtn = this._makeButton(
+            root,
+            th.dark ? '☀' : '☾',
+            themeW,
+            themeH,
+            themeX,
+            topY,
+            th.card,
+            th.ink,
+            15,
+            () => {
+                Haptics.tap();
+                const darkNow = this._toggleTheme();
+                SpringMotion.showPooledToast(
+                    this.node,
+                    darkNow ? 'Dark Mode (Coinbase Wallet)' : 'Light Mode (Coinbase)',
+                    0,
+                    H / 2 - 110,
+                    Math.min(cardW, 340),
+                    1.5,
+                );
+                this._rebuild();
+            },
+        );
+        this._drawRoundBox(themeBtn, themeW, themeH, 17, th.card, th.border, 1.2);
+
+        // 2. Compact Balance Block + Signature Blue Mini Sparkline (right)
+        const balTopY = H / 2 - 116;
+        const portLbl = this._makeNode(root, 'PortLbl', cardW - 140, 24, -70, balTopY);
+        this._addLabel(portLbl, 'Your balance', 16, th.muted, false, cardW - 140, 22, Label.HorizontalAlign.LEFT);
+
+        const balRow = this._makeNode(root, 'Balance', cardW - 140, 54, -70, balTopY - 38);
+        const balLbl = this._addLabel(balRow, `${save.cdu.toLocaleString()} CDU`, 44, th.ink, true, cardW - 140, 50, Label.HorizontalAlign.LEFT);
+        const startCdu = this._lastDisplayedCdu >= 0 ? this._lastDisplayedCdu : save.cdu;
+        const ticker = SpringMotion.bindTicker(balRow, balLbl, startCdu, (v) => `${Math.round(v).toLocaleString()} CDU`, th.ink);
+        if (ticker && startCdu !== save.cdu) ticker.rollTickerTo(save.cdu, 0.22);
+        this._lastDisplayedCdu = save.cdu;
+
+        const deltaRow = this._makeNode(root, 'DeltaRow', cardW - 140, 24, -70, balTopY - 76);
+        this._addLabel(
+            deltaRow,
+            `◆ ${save.shards} Shards  ·  Lv.${eqLv} ${equipped.name}`,
+            14,
+            th.emeraldText,
             true,
-            cardW * 0.52,
-            50,
+            cardW - 140,
+            22,
             Label.HorizontalAlign.LEFT,
         );
 
-        const cardSub = this._makeNode(eqCard, 'CardSub', cardW * 0.52, 28, -cardW * 0.16, -eqCardH / 2 + 28);
-        this._addLabel(cardSub, 'EQUIPPED COIN · TAP TO UPGRADE', 12, new Color(180, 206, 248, 255), true, cardW * 0.52, 24, Label.HorizontalAlign.LEFT);
+        // Mini portfolio sparkline on the right of balance
+        this._drawSparkline(
+            root,
+            cardW / 2 - 64,
+            balTopY - 36,
+            122,
+            46,
+            [0.32, 0.36, 0.28, 0.45, 0.41, 0.62, 0.56, 0.78, 0.74, 0.92],
+            th.dark ? new Color(82, 168, 255, 255) : C_BLUE,
+            3.2,
+        );
 
-        const medSize = Math.round(eqCardH * 0.72);
-        const eqIco = this._makeNode(eqCard, 'EqCoin', medSize, medSize, cardW / 2 - medSize * 0.62, -4);
-        this._attachMedallionSprite(eqIco, equipped.color, medSize);
+        // 3. Five Quick-Action Buttons (Circular in Light Mode; Dark Pill Buttons in Dark Mode)
+        const qaY = H / 2 - 266;
+        const quickActions: { label: string; icon: string; bg: Color; fg: Color; onTap: () => void }[] = [
+            {
+                label: 'Play',
+                icon: '▶',
+                bg: C_BLUE,
+                fg: C_WHITE,
+                onTap: () => this._callbacks?.onPlayLevel(),
+            },
+            {
+                label: ladderOpen ? 'Ladder' : 'Locked',
+                icon: ladderOpen ? '▲' : '🔒',
+                bg: ladderOpen ? (th.dark ? C_DARK_CARD : ScMobileTheme.EMERALD_DARK) : th.card,
+                fg: ladderOpen ? (th.dark ? C_EMERALD : C_WHITE) : th.muted,
+                onTap: () => this._callbacks?.onPlayLadder(),
+            },
+            {
+                label: 'Vault',
+                icon: '◆',
+                bg: th.dark ? C_DARK_CARD : C_BLUE,
+                fg: C_WHITE,
+                onTap: () => {
+                    this._screen = 'vault';
+                    this._rebuild();
+                },
+            },
+            {
+                label: 'Codex',
+                icon: '≡',
+                bg: th.dark ? C_DARK_CARD : C_BLUE,
+                fg: C_WHITE,
+                onTap: () => this._callbacks?.onOpenCodex(),
+            },
+            {
+                label: isPush ? 'Push' : 'Pull',
+                icon: isPush ? '↗' : '↙',
+                bg: isPush ? C_EMERALD : (th.dark ? C_DARK_CARD : C_NAVY_CARD),
+                fg: isPush ? C_INK : C_WHITE,
+                onTap: () => {
+                    const next = CoinController.toggleControlMode();
+                    SpringMotion.showPooledToast(
+                        this.node,
+                        next === 'push' ? 'Push Mode: Swipe toward target' : 'Pull Mode: Slingshot drag back',
+                        0,
+                        H / 2 - 110,
+                        Math.min(cardW, 380),
+                        1.8,
+                    );
+                    this._rebuild();
+                },
+            },
+        ];
 
-        const eqBtn = eqCard.addComponent(Button);
-        eqBtn.transition = Button.Transition.SCALE;
-        eqBtn.zoomScale = 0.98;
-        eqCard.on(Button.EventType.CLICK, () => {
-            Haptics.tap();
-            this._screen = 'vault';
-            this._rebuild();
+        const qaStep = cardW / quickActions.length;
+        quickActions.forEach((qa, idx) => {
+            const x = -cardW / 2 + qaStep * (idx + 0.5);
+            const item = this._makeNode(root, `QA_${qa.label}_${idx}`, 96, 92, x, qaY);
+
+            const shapeW = th.dark ? 78 : 58;
+            const shapeH = th.dark ? 48 : 58;
+            const shapeR = th.dark ? 24 : 29;
+            const circle = this._makeNode(item, 'Circle', shapeW, shapeH, 0, 14);
+            this._drawRoundBox(
+                circle,
+                shapeW,
+                shapeH,
+                shapeR,
+                qa.bg,
+                qa.bg === th.card ? th.border : undefined,
+                1.2,
+            );
+            this._addLabel(circle, qa.icon, 21, qa.fg, true, shapeW - 4, shapeH - 4);
+
+            const lbl = this._makeNode(item, 'Lbl', 92, 22, 0, -28);
+            this._addLabel(lbl, qa.label, 14, th.ink, true, 92, 20);
+
+            const btn = item.addComponent(Button);
+            btn.transition = Button.Transition.NONE;
+            SpringMotion.attachTapFeedback(item);
+            item.on(Button.EventType.CLICK, () => {
+                Haptics.tap();
+                qa.onTap();
+            });
         });
 
-        // 3. Stacked SC Mobile White Mode Cards (Level Mode + Ladder Mode) matching the reference!
-        const rowH = 104;
-        const lvlY = deckY - eqCardH / 2 - 18 - rowH / 2;
-        const ladY = lvlY - rowH - 14;
+        // 4. Compact Featured Spotlight Card (Equipped Coin + Instant Play & Ladder CTAs)
+        const spotH = 126;
+        const spotY = H / 2 - 392;
+        const spot = this._makeNode(root, 'SpotlightCard', cardW, spotH, 0, spotY);
+        this._drawRoundBox(spot, cardW, spotH, 20, th.card, th.border, 1.4);
+        SpringMotion.springSlideIn(spot, -16, 28);
 
-        // Level Mode Card
-        const lvlCard = this._makeNode(root, 'CardLevel', cardW, rowH, 0, lvlY);
-        this._drawRoundBox(lvlCard, cardW, rowH, 20, C_WHITE, C_BORDER, 1.5);
-        const lvlBadge = this._makeNode(lvlCard, 'LvlBadge', 54, 54, -cardW / 2 + 44, 0);
-        this._drawRoundBox(lvlBadge, 54, 54, 27, new Color(232, 242, 255, 255));
-        this._addLabel(lvlBadge, '★', 26, C_BLUE, true, 48, 48);
+        const spotTextW = cardW - 144;
+        const spotLeftX = -cardW / 2 + 20 + spotTextW / 2;
+        const spotTitle = this._makeNode(spot, 'SpotTitle', spotTextW, 28, spotLeftX, 34);
+        this._addLabel(spotTitle, `${equipped.name} · Lv.${eqLv}`, 19, th.ink, true, spotTextW, 26, Label.HorizontalAlign.LEFT);
 
-        const lvlInfo = this._makeNode(lvlCard, 'LvlInfo', cardW - 264, 78, -28, 0);
+        const spotSub = this._makeNode(spot, 'SpotSub', spotTextW, 24, spotLeftX, 8);
         this._addLabel(
-            lvlInfo,
-            `Level Mode\n12 Stages · ★ ${stars}/36`,
-            15,
-            C_INK,
-            true,
-            cardW - 264,
-            74,
+            spotSub,
+            ladderOpen
+                ? 'Ready for 12 Stages & Ranked Ladder 1v1'
+                : `Clear Stage ${LADDER_UNLOCK_STAGE} to unlock Ranked Ladder`,
+            13,
+            th.muted,
+            false,
+            spotTextW,
+            22,
             Label.HorizontalAlign.LEFT,
         );
-        this._makeButton(lvlCard, 'Play Now →', 136, 44, cardW / 2 - 84, 0, C_BLUE, C_WHITE, 15, () => {
+
+        // Two compact side-by-side CTAs inside the spotlight card
+        const playCtaW = 166;
+        const playCtaX = -cardW / 2 + 20 + playCtaW / 2;
+        this._makeButton(spot, 'Play Stages →', playCtaW, 38, playCtaX, -30, C_BLUE, C_WHITE, 14, () => {
             this._callbacks?.onPlayLevel();
         });
 
-        // Ladder Mode Card
-        const ladCard = this._makeNode(root, 'CardLadder', cardW, rowH, 0, ladY);
-        this._drawRoundBox(ladCard, cardW, rowH, 20, C_WHITE, ladderOpen ? C_BORDER : new Color(210, 218, 232, 255), 1.5);
-        const ladBadge = this._makeNode(ladCard, 'LadBadge', 54, 54, -cardW / 2 + 44, 0);
-        this._drawRoundBox(ladBadge, 54, 54, 27, ladderOpen ? new Color(230, 249, 238, 255) : C_BG_LIGHT);
-        this._addLabel(ladBadge, ladderOpen ? '▲' : '🔒', 22, ladderOpen ? ScMobileTheme.EMERALD_DARK : C_MUTED, true, 48, 48);
-
-        const ladInfo = this._makeNode(ladCard, 'LadInfo', cardW - 246, 78, -22, 0);
-        this._addLabel(
-            ladInfo,
-            ladderOpen
-                ? 'Ladder Mode\nClimb ranks, prove your skills, earn more.'
-                : `Ladder Mode\nClear Stage ${LADDER_UNLOCK_STAGE} to unlock Ranked 1v1.`,
-            15,
-            ladderOpen ? C_INK : C_MUTED,
-            true,
-            cardW - 246,
-            74,
-            Label.HorizontalAlign.LEFT,
-        );
+        const ladCtaW = 128;
+        const ladCtaX = playCtaX + playCtaW / 2 + 10 + ladCtaW / 2;
         this._makeButton(
-            ladCard,
-            ladderOpen ? 'Join Now →' : 'Locked',
-            136,
-            44,
-            cardW / 2 - 84,
-            0,
-            ladderOpen ? ScMobileTheme.EMERALD_DARK : C_BORDER,
-            ladderOpen ? C_WHITE : C_MUTED,
-            15,
+            spot,
+            ladderOpen ? 'Ladder 1v1 →' : 'Locked',
+            ladCtaW,
+            38,
+            ladCtaX,
+            -30,
+            ladderOpen ? ScMobileTheme.EMERALD_DARK : th.border,
+            ladderOpen ? C_WHITE : th.muted,
+            13,
             () => {
                 this._callbacks?.onPlayLadder();
             },
         );
 
-        // 4. Recent Activity Statement (fits cleanly in remaining portrait space above bottom nav)
+        const spotCoin = this._makeNode(spot, 'SpotCoin', 86, 86, cardW / 2 - 62, 0);
+        this._attachMedallionSprite(spotCoin, equipped.color, 84);
+
+        // Full-width hairline divider above Watchlist
+        const div1Y = spotY - spotH / 2 - 20;
+        this._drawHairline(root, W, div1Y, th.border);
+
+        // 5. Coinbase-Style "My Coins" Watchlist (all 3 CoinDuel medallions with mini sparklines & live status)
+        const wlHdrY = div1Y - 30;
+        const wlTitle = this._makeNode(root, 'WlTitle', cardW - 120, 30, -60, wlHdrY);
+        this._addLabel(wlTitle, 'My Coins', 22, th.ink, true, cardW - 120, 28, Label.HorizontalAlign.LEFT);
+
+        const wlLink = this._makeNode(root, 'WlVaultLink', 108, 30, cardW / 2 - 54, wlHdrY);
+        this._addLabel(wlLink, 'Vault ›', 15, th.starText, true, 108, 28, Label.HorizontalAlign.RIGHT);
+        const wlLinkBtn = wlLink.addComponent(Button);
+        wlLinkBtn.transition = Button.Transition.NONE;
+        SpringMotion.attachTapFeedback(wlLink);
+        wlLink.on(Button.EventType.CLICK, () => {
+            Haptics.tap();
+            this._screen = 'vault';
+            this._rebuild();
+        });
+
+        const coinCurves: Record<string, number[]> = {
+            pepe: [0.30, 0.42, 0.38, 0.55, 0.62, 0.58, 0.78, 0.88],
+            doge: [0.55, 0.48, 0.62, 0.50, 0.72, 0.68, 0.80, 0.76],
+            shiba: [0.22, 0.34, 0.46, 0.40, 0.52, 0.66, 0.72, 0.85],
+        };
+        const coinColors: Record<string, Color> = {
+            red: new Color(220, 68, 55, 255),
+            blue: th.dark ? new Color(82, 168, 255, 255) : C_BLUE,
+            green: th.emeraldText,
+            purple: new Color(132, 82, 226, 255),
+        };
+
+        const coinRowH = 84;
+        const firstCoinY = wlHdrY - 58;
+        VAULT_COINS.forEach((coin, idx) => {
+            const ry = firstCoinY - idx * coinRowH;
+            const lv = save.levels[coin.id] ?? 1;
+            const isEq = save.equippedId === coin.id;
+            const cost = VaultProgress.upgradeCost(coin.id);
+            const canUp = !cost.maxed && save.cdu >= cost.cdu && save.shards >= cost.shards;
+
+            const row = this._makeNode(root, `WatchCoin_${coin.id}`, cardW, coinRowH - 6, 0, ry);
+
+            // Medallion icon
+            const ico = this._makeNode(row, 'Ico', 52, 52, -cardW / 2 + 28, 0);
+            this._attachMedallionSprite(ico, coin.color, 50);
+
+            // Name + Role subtitle
+            const nameW = cardW * 0.38;
+            const nameX = -cardW / 2 + 66 + nameW / 2;
+            const nameNode = this._makeNode(row, 'Name', nameW, 24, nameX, 12);
+            this._addLabel(nameNode, coin.name, 17, th.ink, true, nameW, 22, Label.HorizontalAlign.LEFT);
+
+            const roleNode = this._makeNode(row, 'Role', nameW, 20, nameX, -12);
+            this._addLabel(roleNode, coin.role, 13, th.muted, false, nameW, 18, Label.HorizontalAlign.LEFT);
+
+            // Mini sparkline in center
+            this._drawSparkline(
+                row,
+                cardW * 0.10,
+                0,
+                76,
+                28,
+                coinCurves[coin.id] ?? [0.3, 0.5, 0.45, 0.7, 0.8],
+                coinColors[coin.color] ?? C_BLUE,
+                2.4,
+            );
+
+            // Right-aligned Level & Status
+            const rightW = 140;
+            const rightX = cardW / 2 - rightW / 2;
+            const lvNode = this._makeNode(row, 'Lv', rightW, 24, rightX, 12);
+            this._addLabel(lvNode, `Lv.${lv}`, 17, th.ink, true, rightW, 22, Label.HorizontalAlign.RIGHT);
+
+            const stNode = this._makeNode(row, 'Status', rightW, 20, rightX, -12);
+            const statusText = isEq ? '● Equipped' : canUp ? '↑ Upgrade' : 'Tap to equip';
+            const statusColor = isEq ? th.emeraldText : canUp ? th.starText : th.muted;
+            this._addLabel(stNode, statusText, 13, statusColor, true, rightW, 18, Label.HorizontalAlign.RIGHT);
+
+            if (idx < VAULT_COINS.length - 1) {
+                this._drawHairline(root, cardW, ry - coinRowH / 2, th.border);
+            }
+
+            const btn = row.addComponent(Button);
+            btn.transition = Button.Transition.NONE;
+            SpringMotion.attachTapFeedback(row);
+            row.on(Button.EventType.CLICK, () => {
+                Haptics.tap();
+                this._screen = 'vault';
+                this._rebuild();
+            });
+        });
+
+        // 6. Clean Recent Activity Footer (uses remaining space above the 5-tab bottom bar without clipping)
         const navH = 74;
-        const topOfAct = ladY - rowH / 2 - 14;
-        const botOfAct = -H / 2 + navH + 12;
-        const actH = topOfAct - botOfAct;
-        const actY = (topOfAct + botOfAct) / 2;
+        const afterCoinsY = firstCoinY - (VAULT_COINS.length - 1) * coinRowH - coinRowH / 2 - 10;
+        const minBottomY = -H / 2 + navH + 14;
+        const actSpace = afterCoinsY - minBottomY;
 
-        if (actH >= 88) {
-            const actCard = this._makeNode(root, 'RecentActivity', cardW, actH, 0, actY);
-            this._drawRoundBox(actCard, cardW, actH, 18, C_WHITE, C_BORDER, 1.5);
+        if (actSpace >= 82 && save.ledger.length > 0) {
+            this._drawHairline(root, W, afterCoinsY, th.border);
+            const actHdrY = afterCoinsY - 26;
+            const actHdr = this._makeNode(root, 'ActHdr', cardW, 24, 0, actHdrY);
+            this._addLabel(actHdr, 'Recent Activity', 16, th.ink, true, cardW, 22, Label.HorizontalAlign.LEFT);
 
-            const actHdr = this._makeNode(actCard, 'ActHdr', cardW - 28, 24, 0, actH / 2 - 20);
-            this._addLabel(actHdr, 'RECENT VAULT ACTIVITY', 12, C_MUTED, true, cardW - 28, 22, Label.HorizontalAlign.LEFT);
-
-            const maxRows = Math.max(1, Math.min(3, Math.floor((actH - 36) / 34)));
-            const rows = save.ledger.slice(0, maxRows);
-            rows.forEach((entry, idx) => {
-                const ry = actH / 2 - 48 - idx * 32;
-                const row = this._makeNode(actCard, `Row_${idx}`, cardW - 28, 28, 0, ry);
+            const maxRows = Math.max(1, Math.min(3, Math.floor((actSpace - 44) / 36)));
+            save.ledger.slice(0, maxRows).forEach((entry, idx) => {
+                const ry = actHdrY - 32 - idx * 34;
+                const row = this._makeNode(root, `ActRow_${idx}`, cardW, 30, 0, ry);
                 this._addLabel(
                     row,
                     `${entry.title} · ${entry.sub}`,
                     14,
-                    C_INK,
+                    th.muted,
                     false,
-                    cardW - 156,
+                    cardW - 140,
                     24,
                     Label.HorizontalAlign.LEFT,
-                    -60,
+                    -68,
                 );
                 this._addLabel(
                     row,
                     entry.delta,
                     14,
-                    entry.positive ? ScMobileTheme.EMERALD_DARK : C_MUTED,
+                    entry.positive ? th.emeraldText : th.muted,
                     true,
                     128,
                     24,
                     Label.HorizontalAlign.RIGHT,
-                    (cardW - 28) / 2 - 66,
+                    cardW / 2 - 64,
                 );
             });
         }
     }
 
+    /** Crisp 1.5px hairline divider matching Coinbase / fintech list rhythm. */
+    private _drawHairline(parent: Node, width: number, y: number, color: Color = C_BORDER): void {
+        const line = this._makeNode(parent, 'Hairline', width, 2, 0, y);
+        const g = line.addComponent(Graphics);
+        g.fillColor = color;
+        g.rect(-width / 2, -0.75, width, 1.5);
+        g.fill();
+    }
+
+    /** Minimalist vector sparkline chart (used beside balance & in My Coins watchlist rows). */
+    private _drawSparkline(
+        parent: Node,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+        points: number[],
+        color: Color,
+        lineWidth = 2.6,
+    ): void {
+        if (points.length < 2) return;
+        const node = this._makeNode(parent, 'Sparkline', w, h, x, y);
+        const g = node.addComponent(Graphics);
+        g.strokeColor = color;
+        g.lineWidth = lineWidth;
+        g.lineCap = Graphics.LineCap.ROUND;
+        g.lineJoin = Graphics.LineJoin.ROUND;
+        const stepX = w / (points.length - 1);
+        points.forEach((v, i) => {
+            const px = -w / 2 + i * stepX;
+            const py = -h / 2 + Math.max(0.05, Math.min(0.95, v)) * h;
+            if (i === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+        });
+        g.stroke();
+    }
+
     private _buildVault(root: Node, W: number, H: number, cardW: number): void {
         const save = VaultProgress.load();
+        const th = this._themeColors();
 
-        const hdrH = 104;
-        const hdr = this._makeNode(root, 'VaultHeader', W, hdrH, 0, H / 2 - hdrH / 2);
-        const hg = hdr.addComponent(Graphics);
-        hg.fillColor = C_NAVY_DEEP;
-        hg.rect(-W / 2, -hdrH / 2, W, hdrH);
-        hg.fill();
+        // Matching Coinbase Assets surface (Light or Dark)
+        const bg = this._makeNode(root, 'VaultSurface', W, H, 0, 0);
+        const bgG = bg.addComponent(Graphics);
+        bgG.fillColor = th.bg;
+        bgG.rect(-W / 2, -H / 2, W, H);
+        bgG.fill();
 
-        const title = this._makeNode(hdr, 'VaultTitle', cardW, 34, 0, 14);
-        this._addLabel(title, 'COIN VAULT · EQUIP & UPGRADE', 20, C_WHITE, true, cardW, 32, Label.HorizontalAlign.LEFT);
+        // 1. Compact Top Bar: "Coin Vault" + Home return pill
+        const topY = H / 2 - 54;
+        const titleNode = this._makeNode(root, 'VaultTitle', cardW - 140, 34, -70, topY);
+        this._addLabel(titleNode, 'Coin Vault', 24, th.ink, true, cardW - 140, 32, Label.HorizontalAlign.LEFT);
 
-        const sub = this._makeNode(hdr, 'VaultBal', cardW, 26, 0, -20);
-        this._addLabel(
-            sub,
-            `Balance: ${save.cdu.toLocaleString()} CDU   ·   ◆ ${save.shards} Shards`,
-            15,
-            C_EMERALD,
-            true,
-            cardW,
-            24,
-            Label.HorizontalAlign.LEFT,
+        const backBtn = this._makeButton(root, '← Home', 96, 34, cardW / 2 - 48, topY, th.card, th.ink, 13, () => {
+            Haptics.tap();
+            this._screen = 'home';
+            this._rebuild();
+        });
+        this._drawRoundBox(backBtn, 96, 34, 17, th.card, th.border, 1.2);
+
+        // 2. Portfolio Summary Strip (Balance + Shards + Sparkline)
+        const balY = H / 2 - 118;
+        const subLbl = this._makeNode(root, 'VaultSub', cardW - 140, 22, -70, balY + 24);
+        this._addLabel(subLbl, 'Available to upgrade', 14, th.muted, false, cardW - 140, 20, Label.HorizontalAlign.LEFT);
+
+        const balNode = this._makeNode(root, 'VaultBal', cardW - 140, 44, -70, balY - 10);
+        this._addLabel(balNode, `${save.cdu.toLocaleString()} CDU`, 36, th.ink, true, cardW - 140, 40, Label.HorizontalAlign.LEFT);
+
+        const shardNode = this._makeNode(root, 'VaultShards', cardW - 140, 22, -70, balY - 42);
+        this._addLabel(shardNode, `◆ ${save.shards} Shards  ·  Win matches to earn more`, 13, th.emeraldText, true, cardW - 140, 20, Label.HorizontalAlign.LEFT);
+
+        this._drawSparkline(
+            root,
+            cardW / 2 - 62,
+            balY - 6,
+            116,
+            40,
+            [0.25, 0.35, 0.32, 0.52, 0.58, 0.72, 0.68, 0.90],
+            th.emeraldText,
+            3.0,
         );
 
-        const navH = 74;
-        const availH = H - hdrH - navH - 28;
-        const rowH = Math.min(124, Math.max(92, Math.floor((availH - 24) / 3)));
-        const startY = H / 2 - hdrH - 16 - rowH / 2;
+        const divY = balY - 66;
+        this._drawHairline(root, W, divY, th.border);
+
+        const secY = divY - 28;
+        const secLbl = this._makeNode(root, 'VaultSec', cardW, 26, 0, secY);
+        this._addLabel(secLbl, 'Your Coins', 19, th.ink, true, cardW, 24, Label.HorizontalAlign.LEFT);
+
+        // 3. Three Clean Coinbase-Style Coin Asset Cards with 5-segment Level Bar + Equip/Upgrade Pills
+        const rowH = 132;
+        const startY = secY - 24 - rowH / 2;
 
         VAULT_COINS.forEach((coin, i) => {
-            const y = startY - i * (rowH + 12);
+            const y = startY - i * (rowH + 14);
             const unlocked = !!save.unlocked[coin.id];
             const equipped = save.equippedId === coin.id;
             const lv = save.levels[coin.id] ?? 1;
             const cost = VaultProgress.upgradeCost(coin.id);
+            const canUp = unlocked && !cost.maxed && save.cdu >= cost.cdu && save.shards >= cost.shards;
 
             const card = this._makeNode(root, `Vault_${coin.id}`, cardW, rowH, 0, y);
             this._drawRoundBox(
                 card,
                 cardW,
                 rowH,
-                18,
-                C_WHITE,
-                equipped ? C_EMERALD : C_BORDER,
-                equipped ? 2.5 : 1.5,
+                20,
+                th.card,
+                equipped ? C_EMERALD : th.border,
+                equipped ? 2.2 : 1.4,
             );
+            SpringMotion.springSlideIn(card, -14 - i * 4, 28);
 
-            const ico = this._makeNode(card, 'Icon', 70, 70, -cardW / 2 + 48, 0);
-            this._attachMedallionSprite(ico, coin.color, 68);
+            const ico = this._makeNode(card, 'Icon', 66, 66, -cardW / 2 + 48, 4);
+            this._attachMedallionSprite(ico, coin.color, 64);
 
-            const info = this._makeNode(card, 'Info', cardW - 220, rowH - 14, -14, 0);
+            const infoW = cardW - 236;
+            const infoX = -cardW / 2 + 94 + infoW / 2;
+            const nameRow = this._makeNode(card, 'Name', infoW, 24, infoX, 34);
             this._addLabel(
-                info,
-                `${coin.name}  ${unlocked ? `Lv.${lv}` : 'LOCKED'}\n${coin.perk}`,
-                14,
-                C_INK,
+                nameRow,
+                `${coin.name}  ·  ${unlocked ? `Lv.${lv}` : 'Locked'}`,
+                17,
+                th.ink,
                 true,
-                cardW - 220,
-                rowH - 16,
+                infoW,
+                22,
                 Label.HorizontalAlign.LEFT,
             );
 
-            const bx = cardW / 2 - 66;
+            const perkRow = this._makeNode(card, 'Perk', infoW, 34, infoX, 4);
+            this._addLabel(
+                perkRow,
+                `${coin.role} · ${coin.perk}`,
+                13,
+                th.muted,
+                false,
+                infoW,
+                32,
+                Label.HorizontalAlign.LEFT,
+            );
+
+            // 5-segment Level Progress Bar
+            const barNode = this._makeNode(card, 'LvBar', infoW, 10, infoX, -32);
+            const bgBar = barNode.addComponent(Graphics);
+            const segW = Math.min(34, Math.floor((infoW - 24) / 5));
+            const segGap = 6;
+            for (let s = 0; s < 5; s++) {
+                const sx = -infoW / 2 + s * (segW + segGap);
+                bgBar.fillColor = unlocked && s < lv ? (equipped ? C_EMERALD : C_BLUE) : th.border;
+                bgBar.roundRect(sx, -4, segW, 8, 4);
+                bgBar.fill();
+            }
+
+            const bx = cardW / 2 - 68;
             if (!unlocked) {
-                this._makeButton(card, `Mint ${coin.unlockCost}`, 110, 38, bx, 0, C_BLUE, C_WHITE, 13, () => {
+                this._makeButton(card, `Mint ${coin.unlockCost}`, 112, 40, bx, 0, C_BLUE, C_WHITE, 13, () => {
                     Haptics.tap();
                     if (VaultProgress.unlock(coin.id)) {
                         this._showToast(`Minted & equipped ${coin.name}!`);
@@ -641,13 +1000,13 @@ export class BankingShellUI extends Component {
             } else {
                 this._makeButton(
                     card,
-                    equipped ? 'EQUIPPED' : 'Equip',
-                    110,
-                    32,
+                    equipped ? '● Equipped' : 'Equip',
+                    112,
+                    36,
                     bx,
-                    18,
-                    equipped ? C_NAVY_DEEP : C_BG_LIGHT,
-                    equipped ? C_EMERALD : C_INK,
+                    22,
+                    equipped ? (th.dark ? new Color(18, 66, 40, 255) : new Color(228, 250, 236, 255)) : th.bg,
+                    equipped ? th.emeraldText : th.ink,
                     13,
                     () => {
                         if (!equipped) {
@@ -656,17 +1015,17 @@ export class BankingShellUI extends Component {
                             this._showToast(`Equipped ${coin.name}!`);
                         }
                     },
-                    C_BORDER,
+                    equipped ? C_EMERALD : th.border,
                 );
                 this._makeButton(
                     card,
                     cost.maxed ? 'MAX LV' : `Up ${cost.cdu}/${cost.shards}◆`,
-                    110,
-                    32,
+                    112,
+                    36,
                     bx,
-                    -20,
-                    cost.maxed ? C_BORDER : C_EMERALD,
-                    C_INK,
+                    -22,
+                    cost.maxed ? th.border : canUp ? C_BLUE : th.bg,
+                    cost.maxed ? th.muted : canUp ? C_WHITE : th.muted,
                     12,
                     () => {
                         if (cost.maxed) return;
@@ -677,19 +1036,21 @@ export class BankingShellUI extends Component {
                             this._showToast(`Need ${cost.cdu} CDU & ${cost.shards}◆ Shards!`);
                         }
                     },
+                    canUp ? C_BLUE : th.border,
                 );
             }
         });
     }
 
     private _buildBottomNav(root: Node, W: number, H: number, activeTab: 'home' | 'vault'): void {
+        const th = this._themeColors();
         const navH = 72;
         const nav = this._makeNode(root, 'BottomNav', W, navH, 0, -H / 2 + navH / 2);
         const g = nav.addComponent(Graphics);
-        g.fillColor = C_WHITE;
+        g.fillColor = th.bg;
         g.rect(-W / 2, -navH / 2, W, navH);
         g.fill();
-        g.strokeColor = C_BORDER;
+        g.strokeColor = th.border;
         g.lineWidth = 1.5;
         g.moveTo(-W / 2, navH / 2);
         g.lineTo(W / 2, navH / 2);
@@ -744,9 +1105,9 @@ export class BankingShellUI extends Component {
             } else {
                 const btnNode = this._makeNode(nav, `Tab_${t.id}`, tabW - 4, 54, x, 0);
                 if (t.active) {
-                    this._drawRoundBox(btnNode, tabW - 10, 44, 12, new Color(4, 115, 234, 24), C_BLUE, 1.4);
+                    this._drawRoundBox(btnNode, tabW - 10, 44, 12, th.starBg, th.starBorder, 1.4);
                 }
-                this._addLabel(btnNode, t.label, 14, t.active ? C_BLUE : C_MUTED, true, tabW - 8, 36);
+                this._addLabel(btnNode, t.label, 14, t.active ? th.starText : th.muted, true, tabW - 8, 36);
                 const btn = btnNode.addComponent(Button);
                 btn.transition = Button.Transition.SCALE;
                 btn.zoomScale = 0.94;
@@ -826,10 +1187,9 @@ export class BankingShellUI extends Component {
         this._drawRoundBox(n, w, h, Math.min(h / 2, 22), bg, stroke, stroke ? 1.5 : 0);
         this._addLabel(n, text, fontSize, fg, true, w - 12, h - 6);
         const btn = n.addComponent(Button);
-        btn.transition = Button.Transition.SCALE;
-        btn.zoomScale = 0.96;
+        btn.transition = Button.Transition.NONE;
+        SpringMotion.attachTapFeedback(n);
         n.on(Button.EventType.CLICK, () => {
-            Haptics.tap();
             onClick();
         });
         return n;

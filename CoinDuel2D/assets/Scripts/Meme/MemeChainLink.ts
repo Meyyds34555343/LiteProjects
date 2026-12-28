@@ -60,7 +60,7 @@ export class MemeChainLink extends Component {
     private _droplets: { x: number; y: number; vx: number; vy: number; r: number; color: Color; ttl: number; maxTtl: number }[] = [];
     private _cascadeToken = 0;
     private _isCascading = false;
-    private _aimPreview: { shooter: Node; x: number; y: number } | null = null;
+    private _aimPreview: { shooter: Node; x: number; y: number; showZoneShapes?: boolean } | null = null;
     private _boostMult = 1.0;
     private _chainComboStreak = 0;
     /** Snapshot of linked coins at the exact moment of impact, before knockback pushes them apart. */
@@ -79,13 +79,19 @@ export class MemeChainLink extends Component {
         return this._isCascading;
     }
 
-    /** Live aim-time preview: highlight the search shape & predicted shatter around the aimed target coin. */
-    public setAimPreview(shooter: Node | null | undefined, x: number, y: number, _rad?: number): void {
+    /** Live aim-time preview: highlight valid targets with a soft pulse (full zone shapes only when SCAN is ON). */
+    public setAimPreview(
+        shooter: Node | null | undefined,
+        x: number,
+        y: number,
+        _rad?: number,
+        showZoneShapes = false,
+    ): void {
         if (!shooter?.isValid) {
             this._aimPreview = null;
             return;
         }
-        this._aimPreview = { shooter, x, y };
+        this._aimPreview = { shooter, x, y, showZoneShapes };
     }
 
     public clearAimPreview(): void {
@@ -600,7 +606,16 @@ export class MemeChainLink extends Component {
             }
             if (nearest) {
                 aimedAtTarget = true;
-                this._drawSearchShapeOutline(g, nearest, pulse);
+                if (ap.showZoneShapes) {
+                    this._drawSearchShapeOutline(g, nearest, pulse);
+                } else {
+                    // Clean soft target pulse ring without cluttering the board with giant overlapping zone circles.
+                    const r = 36 + pulse * 4;
+                    g.strokeColor = new Color(34, 197, 94, Math.round(145 + pulse * 85));
+                    g.lineWidth = 3.0;
+                    g.circle(nearest.x, nearest.y, r);
+                    g.stroke();
+                }
                 const aimSteps = findLinkChain(list, nearest.id);
                 if (aimSteps.length > 0) {
                     bestChainCount = aimSteps.length + 1;

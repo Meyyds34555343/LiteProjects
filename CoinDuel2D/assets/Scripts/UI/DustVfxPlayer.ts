@@ -23,25 +23,29 @@ class DustOneShotRunner extends Component {
     private _elapsed = 0;
     private _idx = 0;
     private _stepDt = FRAME_DT;
+    private _onDone: ((node: Node) => void) | null = null;
 
-    public init(frames: SpriteFrame[], sprite: Sprite, stepDt = FRAME_DT): void {
+    public init(frames: SpriteFrame[], sprite: Sprite, stepDt = FRAME_DT, onDone?: (node: Node) => void): void {
         this._frames = frames;
         this._sprite = sprite;
         this._elapsed = 0;
         this._idx = 0;
         this._stepDt = stepDt;
+        this._onDone = onDone ?? null;
         if (frames.length > 0) sprite.spriteFrame = frames[0];
     }
 
     update(dt: number): void {
         if (!this._sprite || this._frames.length === 0) {
-            this.node.destroy();
+            if (this._onDone) this._onDone(this.node);
+            else this.node.destroy();
             return;
         }
         this._elapsed += dt;
         const nextIdx = Math.floor(this._elapsed / this._stepDt);
         if (nextIdx >= this._frames.length) {
-            this.node.destroy();
+            if (this._onDone) this._onDone(this.node);
+            else this.node.destroy();
             return;
         }
         if (nextIdx !== this._idx) {
@@ -59,6 +63,8 @@ class DustOneShotRunner extends Component {
  */
 export class DustVfxPlayer {
     private static readonly _slicedCache = new Map<string, SpriteFrame[]>();
+    /** Pre-allocated reusable pool of burst VFX nodes (zero GC churn on rapid shots). */
+    private static readonly _burstPool: Node[] = [];
 
     private static _loadSliced(spec: SheetSpec, cb: (frames: SpriteFrame[]) => void): void {
         const cached = DustVfxPlayer._slicedCache.get(spec.path);
@@ -122,21 +128,36 @@ export class DustVfxPlayer {
         const angleDeg = Math.atan2(velY, velX) * (180 / Math.PI);
         DustVfxPlayer._loadSliced(SHEET_RADIAL, (frames) => {
             if (!parent.isValid || frames.length < 5) return;
-            const node = new Node('SpeedLaunchBurst');
+            let node: Node | null = null;
+            while (DustVfxPlayer._burstPool.length > 0) {
+                const cand = DustVfxPlayer._burstPool.pop()!;
+                if (cand?.isValid) { node = cand; break; }
+            }
+            if (!node) {
+                node = new Node('SpeedLaunchBurst');
+                node.addComponent(UITransform).setContentSize(148, 148);
+                const spNew = node.addComponent(Sprite);
+                spNew.sizeMode = Sprite.SizeMode.CUSTOM;
+                spNew.type = Sprite.Type.SIMPLE;
+                node.addComponent(DustOneShotRunner);
+            }
             node.layer = parent.layer;
-            parent.addChild(node);
+            if (node.parent !== parent) parent.addChild(node);
+            node.active = true;
             node.setPosition(x, y, 0);
             node.angle = angleDeg;
             node.setScale(scale, scale, 1);
 
-            const size = 148;
-            node.addComponent(UITransform).setContentSize(size, size);
-            const sp = node.addComponent(Sprite);
-            sp.sizeMode = Sprite.SizeMode.CUSTOM;
-            sp.type = Sprite.Type.SIMPLE;
+            const sp = node.getComponent(Sprite)!;
             sp.color = new Color(255, 245, 210, 235);
-            const runner = node.addComponent(DustOneShotRunner);
-            runner.init(frames.slice(0, 5), sp, 0.065);
+            const runner = node.getComponent(DustOneShotRunner)!;
+            runner.init(frames.slice(0, 5), sp, 0.065, (doneNode) => {
+                if (!doneNode?.isValid) return;
+                doneNode.active = false;
+                doneNode.removeFromParent();
+                if (DustVfxPlayer._burstPool.length < 10) DustVfxPlayer._burstPool.push(doneNode);
+                else doneNode.destroy();
+            });
         });
     }
 

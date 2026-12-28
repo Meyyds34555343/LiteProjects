@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, Game, game, Graphics, Tween, tween } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, Game, game, Graphics, Tween, tween, input, Input } from 'cc';
 import { GameLogic } from './GameLogic';
 import { SoundManager } from './SoundManager';
 import { LevelPovCamera } from './UI/LevelPovCamera';
@@ -37,12 +37,62 @@ interface CoinAppearanceAssets {
     hittedSfxClip: AudioClip | null;
 }
 
+/** Coin aiming control style: 'pull' = slingshot drag back, 'push' = swipe toward target position. */
+export type CoinControlMode = 'pull' | 'push';
+
 @ccclass('CoinController')
 export class CoinController extends Component {
     public static showArrow: boolean = false;
+    private static readonly CONTROL_MODE_STORAGE_KEY = 'coinduel_control_mode_v1';
+    private static _controlModeCache: CoinControlMode | null = null;
+
+    public static get controlMode(): CoinControlMode {
+        if (CoinController._controlModeCache) return CoinController._controlModeCache;
+        try {
+            const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CoinController.CONTROL_MODE_STORAGE_KEY) : null;
+            if (raw === 'push' || raw === 'pull') {
+                CoinController._controlModeCache = raw;
+                return raw;
+            }
+        } catch { /* ignore storage restrictions */ }
+        CoinController._controlModeCache = 'pull';
+        return 'pull';
+    }
+
+    public static set controlMode(mode: CoinControlMode) {
+        const next: CoinControlMode = mode === 'push' ? 'push' : 'pull';
+        CoinController._controlModeCache = next;
+        try {
+            if (typeof localStorage !== 'undefined') {
+                localStorage.setItem(CoinController.CONTROL_MODE_STORAGE_KEY, next);
+            }
+        } catch { /* ignore storage restrictions */ }
+    }
+
+    public static toggleControlMode(): CoinControlMode {
+        const next: CoinControlMode = CoinController.controlMode === 'pull' ? 'push' : 'pull';
+        CoinController.controlMode = next;
+        return next;
+    }
+    /** Compact mobile pull radius (~1.5x coin diameter) that maps to 100% launch power. */
+    public static readonly MAX_PULL_PX = 108;
+    private static readonly PULL_DEADZONE_PX = 8;
+    private static readonly FULL_POWER_DRAG_UNITS = 400;
+    /** Light exponential micro-damping on aim angle (0.25-0.35) to eliminate glass tremor jitter. */
+    private static readonly AIM_ANGLE_LERP = 0.28;
+    private static readonly AIM_DIST_LERP = 0.34;
     private static _anyDragging: boolean = false;
     /** 所有存活实例，用来判断静态拖拽锁是否真的还有人在用。 */
     private static _live: Set<CoinController> = new Set();
+
+    public static isAnyDragging(): boolean {
+        if (!CoinController._anyDragging) return false;
+        if (!CoinController._anyInstanceDragging()) {
+            CoinController._anyDragging = false;
+            return false;
+        }
+        return true;
+    }
     private static _lastWorldPos: Vec2 = new Vec2();
     /** 从 config.json 读取的 source_color */
     public static sourceColor: Color = Color.YELLOW;
@@ -211,6 +261,9 @@ export class CoinController extends Component {
     private _rigidBody: RigidBody2D | null = null;
     private _isDragging: boolean = false;
     private _dragStartPos: Vec2 = new Vec2();
+    /** 140ms Hollow Knight-style input buffer so touching down right before turn start never drops a grab. */
+    private _bufferedGrabPos: Vec2 | null = null;
+    private _bufferedGrabUntil: number = 0;
     private _gameLogic: GameLogic | null = null;
     private _eventRegistered: boolean = false;
     private _indicatorActive: boolean = false;
@@ -230,7 +283,10 @@ export class CoinController extends Component {
     private _lastDragDist: number = 0;
     private _smoothDragX: number = 0;
     private _smoothDragY: number = 0;
+    private _smoothDragAngle: number = 0;
+    private _smoothDragDist: number = 0;
     private _hasSmoothDrag: boolean = false;
+    private _tensionRingGfx: Graphics | null = null;
     /** 当前拖拽方向音效状态：'increase' | 'decrease' | null */
     private _dragSoundDir: 'increase' | 'decrease' | null = null;
 
@@ -563,6 +619,7 @@ export class CoinController extends Component {
         if (trail?.isValid) trail.angle = invAngle;
         const dragFx = this.node.getChildByName('DragDustVfx');
         if (dragFx?.isValid) dragFx.angle = invAngle;
+        if (this._tensionRingGfx?.node?.isValid) this._tensionRingGfx.node.angle = invAngle;
     }
 
     /** Smoothly lifts the coin face & side in 2.5D height while dragging/charging, and drops it back on release. */
@@ -783,6 +840,24 @@ export class CoinController extends Component {
     }
 
     update(dt: number) {
+        // Consume buffered grab input (140ms window) the exact frame this coin becomes grabbable!
+        if (this._bufferedGrabPos && !this._isDragging) {
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (now > this._bufferedGrabUntil) {
+                this._bufferedGrabPos = null;
+            } else if (
+                this._allowedOperation
+                && !CoinController._anyDragging
+                && !this._gameLogic?.inputLocked
+                && this._gameLogic?.isWaitingPlayer
+                && (!this._gameLogic?.ladder || this._gameLogic.ladderCanPlayerLaunch(this.node))
+                && this._gameLogic?.canLaunchCoin(this.node)
+            ) {
+                const pos = this._bufferedGrabPos;
+                this._bufferedGrabPos = null;
+                this._beginDragAt(pos);
+            }
+        }
         // 拖拽中每帧更新箭头（Sprite 方式，由 _drawDragLineFromPos 处理）
         if (this._isDragging) {
             this._drawDragLineFromPos(CoinController._lastWorldPos);
@@ -845,7 +920,14 @@ export class CoinController extends Component {
         // 天梯：只有玩家自己的发射硬币、且轮到自己时可拖。不能走下面的
         // 「等待中自救解锁」分支，否则 AI 回合或 AI 硬币也能被玩家操作。
         if (this._gameLogic?.ladder
-            && (!this._allowedOperation || !this._gameLogic.ladderCanPlayerLaunch(this.node))) return;
+            && (!this._allowedOperation || !this._gameLogic.ladderCanPlayerLaunch(this.node))) {
+            // Buffer grab for 140ms in case coins are finishing their final micro-settle before player's turn.
+            const p = new Vec2();
+            event.getLocation(p);
+            this._bufferedGrabPos = p;
+            this._bufferedGrabUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 140;
+            return;
+        }
         if (!this._allowedOperation) {
             // 出手后 GameLogic 会锁住全部硬币，只解锁「被击中的下一枚」。
             // 只有尚未指定下一枚时，才允许在 WAITING_PLAYER 阶段自救解锁；
@@ -857,6 +939,13 @@ export class CoinController extends Component {
                 console.warn('[CoinController] allowedOperation=false while waiting — unlocking', this.node.name);
                 this._allowedOperation = true;
             } else {
+                // Buffer grab for 140ms if coins are still settling into the next turn!
+                if (!waiting) {
+                    const p = new Vec2();
+                    event.getLocation(p);
+                    this._bufferedGrabPos = p;
+                    this._bufferedGrabUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 140;
+                }
                 // In Level Mode, tapping any non-YOU coin pops up its TDS-style Mechanic Inspector Card.
                 if (waiting && !gl?.ladder) {
                     gl?.inspectCoin(this.node);
@@ -900,14 +989,45 @@ export class CoinController extends Component {
             this._gameLogic?.clearAimLine();
         }
 
+        const startPos = new Vec2();
+        event.getLocation(startPos);
+        this._beginDragAt(startPos);
+    }
+
+    /**
+     * Touch-anywhere drag entry invoked by GameLogic when the player touches open table space
+     * rather than directly on top of the active YOU coin.
+     */
+    public beginExternalDrag(event: EventTouch): boolean {
+        if (this.isKnockingOut || this._isDragging) return false;
+        const gl = this._gameLogic;
+        if (!gl || !gl.isWaitingPlayer || gl.inputLocked) return false;
+        if (gl.ladder && !gl.ladderCanPlayerLaunch(this.node)) return false;
+        if (!this._allowedOperation) return false;
+        if (!gl.canLaunchCoin(this.node)) return false;
+        if (CoinController.isAnyDragging()) return false;
+
+        const startPos = new Vec2();
+        event.getLocation(startPos);
+        this._beginDragAt(startPos);
+        return true;
+    }
+
+    /** Shared grab entry used by direct TOUCH_START, touch-anywhere table drag, and the 140ms input buffer. */
+    private _beginDragAt(startPos: Vec2): void {
+        this._bufferedGrabPos = null;
         // 复位拖拽距离
         this._gameLogic?.setDragDistance(0);
         this._hideDragArrow();
+        this._clearTensionRing();
 
         this._lastDragDist = 0;
         this._hasSmoothDrag = false;
         this._smoothDragX = 0;
         this._smoothDragY = 0;
+        this._smoothDragAngle = 0;
+        this._smoothDragDist = 0;
+        this._clampedDragVec.set(0, 0);
         this._dragSoundDir = null;
         this._isDragging = true;
         // 重置空闲计时器
@@ -915,9 +1035,9 @@ export class CoinController extends Component {
         if (this._gameLogic?.tutorialManager) this._gameLogic.tutorialManager.isDragging = true;
         // 拖拽瞄准中 → 拖拽贴图
         this.showAim();
-        event.getLocation(this._dragStartPos);
+        this._dragStartPos.set(startPos);
         // 同步更新缓存位置，防止 update() 轮询时读到未初始化的 (0,0)
-        event.getLocation(CoinController._lastWorldPos);
+        CoinController._lastWorldPos.set(startPos);
 
         // 开始循环播放拖拽音效
         SoundManager.instance?.startCoinDrag();
@@ -947,16 +1067,10 @@ export class CoinController extends Component {
         // 标记全局拖拽锁定（防止其他硬币同时进入拖拽状态）
         CoinController._anyDragging = true;
 
-        // 在当前硬币节点及 TouchHitPad 注册 Touch 事件（Cocos Creator 保证 TOUCH_MOVE/END 派发给捕获节点）
-        this.node.on(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
-        this.node.on(Node.EventType.TOUCH_END, this._onPointerUp, this);
-        this.node.on(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
-        const pad = this.node.getChildByName('TouchHitPad');
-        if (pad?.isValid) {
-            pad.on(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
-            pad.on(Node.EventType.TOUCH_END, this._onPointerUp, this);
-            pad.on(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
-        }
+        // Global input listeners handle both direct coin drags and touch-anywhere table drags cleanly without double-firing.
+        input.on(Input.EventType.TOUCH_MOVE, this._onTouchMove, this);
+        input.on(Input.EventType.TOUCH_END, this._onPointerUp, this);
+        input.on(Input.EventType.TOUCH_CANCEL, this._onPointerUp, this);
         this._eventRegistered = true;
     }
 
@@ -965,15 +1079,9 @@ export class CoinController extends Component {
         this._eventRegistered = false;
         CoinController._anyDragging = false;
 
-        this.node.off(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
-        this.node.off(Node.EventType.TOUCH_END, this._onPointerUp, this);
-        this.node.off(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
-        const pad = this.node.getChildByName('TouchHitPad');
-        if (pad?.isValid) {
-            pad.off(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
-            pad.off(Node.EventType.TOUCH_END, this._onPointerUp, this);
-            pad.off(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
-        }
+        input.off(Input.EventType.TOUCH_MOVE, this._onTouchMove, this);
+        input.off(Input.EventType.TOUCH_END, this._onPointerUp, this);
+        input.off(Input.EventType.TOUCH_CANCEL, this._onPointerUp, this);
     }
 
     private _onTouchMove(event: EventTouch): void {
@@ -1039,20 +1147,102 @@ export class CoinController extends Component {
     }
 
     /**
-     * Forgiving Prune-style touch smoothing: gently filters finger/mouse micro-jitter
-     * while staying crisp and responsive on fast flicks.
+     * Compact mobile pull radius (108px = 100% power) + polar exponential micro-damping
+     * on the aim angle (0.28) so tiny thumb tremors on glass never make long-range aim lines jitter.
      */
     private _calcClampedDrag(rawDx: number, rawDy: number): Vec2 {
+        const rawDist = Math.hypot(rawDx, rawDy);
+        if (rawDist < CoinController.PULL_DEADZONE_PX) {
+            this._hasSmoothDrag = false;
+            this._smoothDragDist = 0;
+            this._smoothDragX = 0;
+            this._smoothDragY = 0;
+            return new Vec2(0, 0);
+        }
+
+        const span = Math.max(1, CoinController.MAX_PULL_PX - CoinController.PULL_DEADZONE_PX);
+        const t = Math.min(1, (rawDist - CoinController.PULL_DEADZONE_PX) / span);
+        const scaledDist = t * CoinController.FULL_POWER_DRAG_UNITS;
+        const rawAngle = Math.atan2(rawDy, rawDx);
+
         if (!this._hasSmoothDrag) {
-            this._smoothDragX = rawDx;
-            this._smoothDragY = rawDy;
+            this._smoothDragAngle = rawAngle;
+            this._smoothDragDist = scaledDist;
             this._hasSmoothDrag = true;
         } else {
-            const alpha = 0.45;
-            this._smoothDragX += (rawDx - this._smoothDragX) * alpha;
-            this._smoothDragY += (rawDy - this._smoothDragY) * alpha;
+            // Shortest-arc angular smoothing avoids ±π wrap jumps and damps finger tremor.
+            const diff = Math.atan2(
+                Math.sin(rawAngle - this._smoothDragAngle),
+                Math.cos(rawAngle - this._smoothDragAngle),
+            );
+            this._smoothDragAngle += diff * CoinController.AIM_ANGLE_LERP;
+            this._smoothDragDist += (scaledDist - this._smoothDragDist) * CoinController.AIM_DIST_LERP;
         }
+
+        this._smoothDragX = Math.cos(this._smoothDragAngle) * this._smoothDragDist;
+        this._smoothDragY = Math.sin(this._smoothDragAngle) * this._smoothDragDist;
         return new Vec2(this._smoothDragX, this._smoothDragY);
+    }
+
+    /** Draw a clean, subtle power tension ring around the active YOU coin while dragging. */
+    private _updateTensionRing(effectiveDist: number): void {
+        if (effectiveDist < 5) {
+            this._clearTensionRing();
+            return;
+        }
+        if (!this._tensionRingGfx?.isValid) {
+            const ringNode = new Node('TensionRing');
+            ringNode.layer = this.node.layer;
+            this.node.addChild(ringNode);
+            ringNode.setSiblingIndex(0);
+            ringNode.addComponent(UITransform).setContentSize(140, 140);
+            ringNode.angle = -this.node.angle;
+            this._tensionRingGfx = ringNode.addComponent(Graphics);
+        }
+        const g = this._tensionRingGfx;
+        g.node.active = true;
+        g.clear();
+
+        const ut = this.node.getComponent(UITransform);
+        const baseR = Math.max(20, ut ? Math.min(ut.width, ut.height) / 2 : 34);
+        const p = Math.min(1, effectiveDist / CoinController.FULL_POWER_DRAG_UNITS);
+        const ringR = baseR * (1.14 + p * 0.36);
+
+        // Smooth SC Electric Blue -> Emerald -> Gold power ramp
+        let r: number;
+        let gr: number;
+        let b: number;
+        if (p < 0.55) {
+            const k = p / 0.55;
+            r = Math.round(0 + (16 - 0) * k);
+            gr = Math.round(114 + (185 - 114) * k);
+            b = Math.round(206 + (129 - 206) * k);
+        } else {
+            const k = (p - 0.55) / 0.45;
+            r = Math.round(16 + (245 - 16) * k);
+            gr = Math.round(185 + (186 - 185) * k);
+            b = Math.round(129 + (42 - 129) * k);
+        }
+
+        // Subtle outer track halo
+        g.strokeColor = new Color(r, gr, b, 75);
+        g.lineWidth = 2.5;
+        g.circle(0, 0, ringR);
+        g.stroke();
+
+        // Crisp power tension arc sweeping from 12 o'clock
+        const startAng = Math.PI * 0.5;
+        const endAng = startAng - Math.PI * 2 * Math.max(0.04, p);
+        g.strokeColor = new Color(r, gr, b, 235);
+        g.lineWidth = 4.0;
+        g.arc(0, 0, ringR, startAng, endAng, false);
+        g.stroke();
+    }
+
+    private _clearTensionRing(): void {
+        if (!this._tensionRingGfx?.isValid) return;
+        this._tensionRingGfx.clear();
+        this._tensionRingGfx.node.active = false;
     }
 
     /** 创建或获取拖拽箭头 Sprite */
@@ -1098,8 +1288,9 @@ export class CoinController extends Component {
         arrow.node.active = true;
         arrow.node.setPosition(this.node.position);
 
-        // 箭头默认朝上 (0,1)，旋转到发射方向 (-dx, -dy)
-        const angle = Math.atan2(-dy, -dx) * 180 / Math.PI - 90;
+        // 箭头默认朝上 (0,1)，旋转到发射方向（拉弓为 -drag，推滑为 +drag）
+        const dirSign = CoinController.controlMode === 'push' ? 1 : -1;
+        const angle = Math.atan2(dy * dirSign, dx * dirSign) * 180 / Math.PI - 90;
         arrow.node.eulerAngles = new Vec3(0, 0, angle);
 
         // 根据拖拽距离拉长（单位高度 1px，最小 10）
@@ -1118,9 +1309,13 @@ export class CoinController extends Component {
         const rawDy = mousePos.y - this._dragStartPos.y;
         this._clampedDragVec = this._calcClampedDrag(rawDx, rawDy);
         this._updateDragArrow(this._clampedDragVec.x, this._clampedDragVec.y);
-        // 瞄准线：发射方向与拖拽方向相反（使用限位后的向量，与发射力量一致）
-        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y, this.node);
-        this._updateAimPov(-this._clampedDragVec.x, -this._clampedDragVec.y);
+        this._updateTensionRing(this._clampedDragVec.length());
+        // 瞄准线：拉弓模式与拖拽方向相反 (-drag)，推滑模式指向滑动目标方向 (+drag)
+        const dirSign = CoinController.controlMode === 'push' ? 1 : -1;
+        const aimX = this._clampedDragVec.x * dirSign;
+        const aimY = this._clampedDragVec.y * dirSign;
+        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, aimX, aimY, this.node);
+        this._updateAimPov(aimX, aimY);
     }
 
     /** 绘制拖拽引导线（经墙面限位后更新箭头） */
@@ -1130,9 +1325,13 @@ export class CoinController extends Component {
         const rawDy = cur.y - this._dragStartPos.y;
         this._clampedDragVec = this._calcClampedDrag(rawDx, rawDy);
         this._updateDragArrow(this._clampedDragVec.x, this._clampedDragVec.y);
-        // 瞄准线：发射方向与拖拽方向相反（使用限位后的向量，与发射力量一致）
-        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y, this.node);
-        this._updateAimPov(-this._clampedDragVec.x, -this._clampedDragVec.y);
+        this._updateTensionRing(this._clampedDragVec.length());
+        // 瞄准线：拉弓模式与拖拽方向相反 (-drag)，推滑模式指向滑动目标方向 (+drag)
+        const dirSign = CoinController.controlMode === 'push' ? 1 : -1;
+        const aimX = this._clampedDragVec.x * dirSign;
+        const aimY = this._clampedDragVec.y * dirSign;
+        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, aimX, aimY, this.node);
+        this._updateAimPov(aimX, aimY);
     }
 
     private _updateAimPov(aimX: number, aimY: number): void {
@@ -1150,6 +1349,7 @@ export class CoinController extends Component {
         this._isDragging = false;
         if (this._gameLogic?.tutorialManager) this._gameLogic.tutorialManager.isDragging = false;
         this._unregisterGlobalEvents();
+        this._clearTensionRing();
 
         // 使用墙面限位后的拖拽向量计算速度（与箭头视觉一致）
         const dx = this._clampedDragVec.x;
@@ -1187,13 +1387,14 @@ export class CoinController extends Component {
         this._rigidBody.type = ERigidBody2DType.Dynamic;
         this._rigidBody.gravityScale = 1;
 
+        const dirSign = CoinController.controlMode === 'push' ? 1 : -1;
         // Crisp elastic launch jelly on the whole coin face (squash along the flick direction)
         const pwr = Math.min(1, dist / 160);
-        this.jelly(0.25 + pwr * 0.45, dx, dy);
+        this.jelly(0.25 + pwr * 0.45, -dx * dirSign, -dy * dirSign);
 
-        // 反方向发射 - 速度与拖拽距离成正比（系数从 GameLogic 读取）
+        // 发射速度：拉弓模式反向 (-drag)，推滑模式顺向 (+drag)
         const factor = this._gameLogic?.velocityFactor ?? 5;
-        const velocity = new Vec2(-dx * factor, -dy * factor);
+        const velocity = new Vec2(dx * dirSign * factor, dy * dirSign * factor);
 
         // 通知 GameLogic 执行带特效的发射流程
         if (this._gameLogic) {

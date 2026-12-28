@@ -1045,10 +1045,15 @@ export class GameLogic extends Component {
         this._hideAimDots();
         this._drawCircleCastDeflection(pts, contactHit, shooterCoin, shooterRadius);
         this._updateAimTelemetry(fromX, fromY, dirX, dirY, len, pts);
-        HitboxIndicator.instance?.showAimHitboxes(this, shooterCoin, pts, pathOptions.launchSpeed);
+        const scannerOn = MechanicInteractHUD.scannerEnabled;
+        if (scannerOn) {
+            HitboxIndicator.instance?.showAimHitboxes(this, shooterCoin, pts, pathOptions.launchSpeed);
+        } else {
+            HitboxIndicator.instance?.clearAimHitboxes();
+        }
         const endPt = pts[pts.length - 1];
         if (endPt) {
-            MemeChainLink.instance?.setAimPreview(shooterCoin, endPt.x, endPt.y, Math.atan2(dirY, dirX));
+            MemeChainLink.instance?.setAimPreview(shooterCoin, endPt.x, endPt.y, Math.atan2(dirY, dirX), scannerOn);
         }
     }
 
@@ -1087,41 +1092,11 @@ export class GameLogic extends Component {
             this._aimTelemetryNode = node;
         }
 
-        const angleDeg = ((Math.atan2(dirY, dirX) * 180) / Math.PI + 360) % 360;
-        const powerPct = Math.min(100, Math.max(1, Math.round((pullLen / 400) * 100)));
-        const coord = TableController.worldToCoord(fromX, fromY, this.tableWidth, this.tableHeight, this.wallThickness);
         const hitsRail = pts.length >= 3;
-        const text = `${coord} · ${angleDeg.toFixed(1)}° · ${powerPct}%${hitsRail ? ' ↗BANK' : ''}`;
-
-        const pillW = hitsRail ? 236 : 178;
-        const pillH = 28;
-        const node = this._aimTelemetryNode;
-        node.active = true;
-        node.getComponent(UITransform)?.setContentSize(pillW, pillH);
-
-        // Place readout above the shooter (or below if near the top rail), clamped inside table.
-        const hw = this.tableWidth / 2 - pillW / 2 - 14;
-        const hh = this.tableHeight / 2 - pillH / 2 - 18;
-        const offsetY = fromY > hh - 70 ? -62 : 62;
-        const tx = Math.max(-hw, Math.min(hw, fromX));
-        const ty = Math.max(-hh, Math.min(hh, fromY + offsetY));
-        node.setPosition(tx, ty, 0);
-
-        if (this._aimTelemetryBg?.isValid) {
-            const g = this._aimTelemetryBg;
-            g.clear();
-            g.fillColor = new Color(16, 24, 36, 224);
-            g.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8);
-            g.fill();
-            g.strokeColor = hitsRail ? new Color(245, 200, 76, 225) : new Color(148, 178, 214, 170);
-            g.lineWidth = 1.8;
-            g.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 8);
-            g.stroke();
-        }
-        if (this._aimTelemetryLabel?.isValid) {
-            this._aimTelemetryLabel.node.getComponent(UITransform)?.setContentSize(pillW - 8, pillH);
-            this._aimTelemetryLabel.string = text;
-            this._aimTelemetryLabel.color = hitsRail ? new Color(255, 228, 128, 255) : new Color(238, 245, 255, 255);
+        // Keep the board clutter-free while actively dragging: hide the floating coordinate/angle/power box
+        // (tension ring around the YOU coin + trajectory line convey power & angle cleanly).
+        if (this._aimTelemetryNode?.isValid) {
+            this._aimTelemetryNode.active = false;
         }
 
         // Subtle perpendicular tick at the end of the aim segment (shows stopping / rail point).
@@ -1836,6 +1811,7 @@ export class GameLogic extends Component {
         // 注册全局碰撞回调
         if (PhysicsSystem2D.instance) {
             PhysicsSystem2D.instance.fixedTimeStep = CARROM_PHYSICS.fixedTimeStep;
+            PhysicsSystem2D.instance.maxSubSteps = 4;
             PhysicsSystem2D.instance.velocityIterations = CARROM_PHYSICS.velocityIterations;
             PhysicsSystem2D.instance.positionIterations = CARROM_PHYSICS.positionIterations;
             PhysicsSystem2D.instance.on(Contact2DType.BEGIN_CONTACT, this._onBeginContact, this);
@@ -1844,11 +1820,76 @@ export class GameLogic extends Component {
         // 收集场景中已放置的道具节点（如 Table/Mud），使其同样生效
         this._collectExistingProps();
 
-        // 测试钩子：点击桌面空白处播放龙卷风
-        //input.on(Input.EventType.MOUSE_DOWN, this._onTestClick, this);
+        // Touch-anywhere dragging: allow touching anywhere on the table to drag the active YOU coin.
+        input.on(Input.EventType.TOUCH_START, this._onGlobalTouchStart, this);
+    }
+
+    /**
+     * Touch-anywhere table drag: when the player touches open table space (not a HUD button
+     * and not directly on top of a coin), initiate drag on the active YOU coin so thumbs never
+     * hit the bottom edge or cover the coin.
+     */
+    private _onGlobalTouchStart(event: EventTouch): void {
+        if (!this.isWaitingPlayer || this.inputLocked || this.isAnimating) return;
+        if (CoinController.isAnyDragging()) return;
+        const loc = event.getLocation();
+        if (this.uiTapBlocker?.(loc)) return;
+        if (!this.coinGroup?.isValid) return;
+
+        // Convert screen touch into table-local space and require the touch to be inside the tabletop area
+        // so taps on top/bottom HUD chrome never hijack into a shot.
+        let touchTableX = 0;
+        let touchTableY = 0;
+        let hasTablePos = false;
+        if (this._mainCameraComp?.isValid) {
+            const worldPt = this._mainCameraComp.screenToWorld(new Vec3(loc.x, loc.y, 0));
+            const ut = this.coinGroup.getComponent(UITransform);
+            if (ut) {
+                const localPt = ut.convertToNodeSpaceAR(worldPt);
+                touchTableX = localPt.x;
+                touchTableY = localPt.y;
+                hasTablePos = true;
+            } else {
+                touchTableX = worldPt.x;
+                touchTableY = worldPt.y;
+                hasTablePos = true;
+            }
+        }
+        if (hasTablePos) {
+            const padX = 48;
+            const padY = 48;
+            if (Math.abs(touchTableX) > this.tableWidth / 2 + padX || Math.abs(touchTableY) > this.tableHeight / 2 + padY) {
+                return;
+            }
+        }
+
+        const grabbable: CoinController[] = [];
+        for (const child of this.coinGroup.children) {
+            if (!child?.isValid || !child.active) continue;
+            const ctrl = child.getComponent(CoinController);
+            if (!ctrl || ctrl.isKnockingOut || !ctrl.allowedOperation) continue;
+            if (this.ladder && !this.ladderCanPlayerLaunch(child)) continue;
+            if (!this.canLaunchCoin(child)) continue;
+            grabbable.push(ctrl);
+        }
+        if (grabbable.length === 0) return;
+
+        let target = grabbable[0];
+        if (grabbable.length > 1 && hasTablePos) {
+            let bestDist = Infinity;
+            for (const c of grabbable) {
+                const d = Math.hypot(c.node.position.x - touchTableX, c.node.position.y - touchTableY);
+                if (d < bestDist) {
+                    bestDist = d;
+                    target = c;
+                }
+            }
+        }
+        target.beginExternalDrag(event);
     }
 
     protected onDestroy(): void {
+        input.off(Input.EventType.TOUCH_START, this._onGlobalTouchStart, this);
         this._disarmTapRestart();
         this._failHints?.clear();
         this.unscheduleAllCallbacks();
@@ -3675,9 +3716,12 @@ export class GameLogic extends Component {
             const isBank = this._preHitWallBounces >= 1;
             const boosted = Math.min(1, strength + (isBank ? 0.32 : 0));
             const hard = isBank || boosted >= (this.hitEffectManager?.hardHitThreshold ?? 0.34);
-            // Stronger directional shake + camera punch-zoom so hits & big bank shots slam hard.
-            this.hitEffectManager?.shakeCamera(hard ? 0.32 : 0.16, dir, 12 + boosted * 34);
-            if (hard) this.hitEffectManager?.punchZoom(Math.min(1.5, Math.max(0.65, boosted * 1.3)));
+            // Hollow Knight tactile feel: brief 38-52ms hitstop on heavy impacts + tight directional micro-nudge!
+            if (hard) {
+                this._triggerMicroHitstop(isBank ? 0.052 : 0.038);
+                this.hitEffectManager?.punchZoom(Math.min(1.25, Math.max(0.55, boosted * 1.05)));
+            }
+            this.hitEffectManager?.shakeCamera(hard ? 0.14 : 0.09, dir, 7 + boosted * 13);
             Haptics.hit(Math.min(1, boosted * 1.2));
             if (at) {
                 if (boosted >= 0.28) JuiceKit.animeSmash(this.coinGroup, at, dir.x, dir.y, Math.min(1, boosted * 1.18));
@@ -3707,6 +3751,21 @@ export class GameLogic extends Component {
             CoinMedallionFrame.blinkOnHit(shot, 0.22);
             shot.getComponent(CoinController)?.jelly(0.2 + eff * 0.4, dir.x, dir.y);
         }
+    }
+
+    /** Active 2-4 frame tactile hitstop token (prevents overlapping freezes from leaving physics disabled). */
+    private _microHitstopToken = 0;
+
+    /** Freeze 2D physics for 30-55ms on heavy collisions so white hit-flash & impact register crisply. */
+    private _triggerMicroHitstop(durationSec: number): void {
+        if (!PhysicsSystem2D.instance || !PhysicsSystem2D.instance.enable) return;
+        const tok = ++this._microHitstopToken;
+        PhysicsSystem2D.instance.enable = false;
+        this.scheduleOnce(() => {
+            if (tok === this._microHitstopToken && PhysicsSystem2D.instance && this.currentPhase !== GamePhase.REVERSING) {
+                PhysicsSystem2D.instance.enable = true;
+            }
+        }, Math.max(0.03, Math.min(0.06, durationSec)));
     }
 
     /** 失敗後等玩家點一下倒流。有 mulligan 時自動倒流。 */

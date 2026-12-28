@@ -15,6 +15,7 @@ import { LADDER_UNLOCK_STAGE } from '../Campaign/CampaignConfig';
 import { Haptics } from './Haptics';
 import { ScMobileTheme } from './ScMobileTheme';
 import { BankingShellUI } from './BankingShellUI';
+import { SpringMotion } from './SpringMotion';
 
 const { ccclass } = _decorator;
 
@@ -84,16 +85,13 @@ export class ScLevelsShellUI extends Component {
     };
 
     private _showToast(msg: string): void {
-        this._toastText = msg;
-        this._rebuild();
-        this.unschedule(this._clearToast);
-        this.scheduleOnce(this._clearToast, 2.2);
+        if (!this._root?.isValid) return;
+        const vis = view.getVisibleSize();
+        const W = Math.max(360, Math.round(vis.width));
+        const H = Math.max(600, Math.round(vis.height));
+        const tw = Math.min(W - 36, 400);
+        SpringMotion.showPooledToast(this._root, msg, 0, -H / 2 + 104, tw, 1.9);
     }
-
-    private _clearToast = (): void => {
-        this._toastText = '';
-        if (this.node?.isValid && this._root?.isValid) this._rebuild();
-    };
 
     private _rebuild(): void {
         const root = this._root;
@@ -267,13 +265,12 @@ export class ScLevelsShellUI extends Component {
                 22,
             );
 
-            // Tap card to play stage
+            // Tap card to play stage (instant 1-frame tap confirmation via critically damped spring!)
             const btn = card.addComponent(Button);
-            btn.transition = Button.Transition.SCALE;
-            btn.zoomScale = 0.95;
+            btn.transition = Button.Transition.NONE;
+            SpringMotion.attachTapFeedback(card);
             const idx = i;
             card.on(Button.EventType.CLICK, () => {
-                Haptics.tap();
                 if (!unlocked) {
                     this._showToast(`Clear Stage ${stageId - 1} to unlock Stage ${stageId}!`);
                     return;
@@ -288,10 +285,9 @@ export class ScLevelsShellUI extends Component {
                 this._drawRoundBox(rep, 34, 34, 17, C_BLUE, C_WHITE, 2.2);
                 this._addLabel(rep, '▶', 13, C_WHITE, true, 28, 28, Label.HorizontalAlign.CENTER, 1);
                 const repBtn = rep.addComponent(Button);
-                repBtn.transition = Button.Transition.SCALE;
-                repBtn.zoomScale = 0.9;
+                repBtn.transition = Button.Transition.NONE;
+                SpringMotion.attachTapFeedback(rep);
                 rep.on(Button.EventType.CLICK, () => {
-                    Haptics.tap();
                     this._callbacks?.onReplayStage(stageId, idx);
                 });
             }
@@ -373,10 +369,9 @@ export class ScLevelsShellUI extends Component {
             }
             this._addLabel(tab, t.label, 15, t.active ? C_BLUE : C_MUTED, true, tabW - 8, 36);
             const btn = tab.addComponent(Button);
-            btn.transition = Button.Transition.SCALE;
-            btn.zoomScale = 0.94;
+            btn.transition = Button.Transition.NONE;
+            SpringMotion.attachTapFeedback(tab);
             tab.on(Button.EventType.CLICK, () => {
-                Haptics.tap();
                 t.onTap();
             });
         });
@@ -387,10 +382,9 @@ export class ScLevelsShellUI extends Component {
         this._drawRoundBox(n, w, h, 14, new Color(255, 255, 255, 28), new Color(255, 255, 255, 85), 1.5);
         this._addLabel(n, glyph, 24, C_WHITE, true, w - 6, h - 6);
         const btn = n.addComponent(Button);
-        btn.transition = Button.Transition.SCALE;
-        btn.zoomScale = 0.92;
+        btn.transition = Button.Transition.NONE;
+        SpringMotion.attachTapFeedback(n);
         n.on(Button.EventType.CLICK, () => {
-            Haptics.tap();
             onClick();
         });
         return n;
