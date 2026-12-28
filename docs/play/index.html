@@ -212,15 +212,6 @@
           scene = director && director.getScene ? director.getScene() : null;
         } catch (_) {}
         if (scene && scene.children && scene.children.length > 0) {
-          // The scene Canvas uses a full-stretch Widget, so the engine's design
-          // resolution is ignored and the world grows taller than 1280x720 in a
-          // portrait iframe. Re-apply the design size with SHOW_ALL so the whole
-          // menu always fits instead of being pushed off screen.
-          try {
-            if (engine.view && engine.view.setDesignResolutionSize) {
-              engine.view.setDesignResolutionSize(1280, 720, 2 /* SHOW_ALL */);
-            }
-          } catch (_) {}
           setMsg('Ready: ' + (scene.name || 'scene'));
           hideOverlay();
           return;
@@ -299,10 +290,10 @@
       } else {
         window.addEventListener('DOMContentLoaded', function () { setTimeout(autoBoot, 0); });
       }
-      // Safety net: if the overlay is still on screen after 20s, surface Retry.
+      // Safety net: if the overlay is still on screen after 45s (slow mobile network), surface Retry.
       setTimeout(function () {
-        if (overlay.parentNode) showErr(new Error('Boot timed out after 20s.'));
-      }, 20000);
+        if (overlay.parentNode) showErr(new Error('Boot timed out after 45s.'));
+      }, 45000);
 
       window.addEventListener('resize', ensureCanvasSize);
       ensureCanvasSize();
