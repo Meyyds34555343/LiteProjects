@@ -1556,6 +1556,8 @@ export class GameScene extends Component {
 
     private _startStageExampleAutoPlay(): void {
         this._exampleToken++;
+        this._exampleRetryCount = 0;
+        this._exampleFailedPairs.clear();
         this._exampleBusy = false;
         this._buildExampleHud();
         this.unschedule(this._onExampleTick);
@@ -1571,10 +1573,15 @@ export class GameScene extends Component {
         this._stepStageExample(this._exampleToken);
     };
 
+    private _exampleRetryCount = 0;
+    private _exampleFailedPairs = new Set<string>();
+
     private _stepStageExample(token: number): void {
         const gl = this.gameLogic;
         if (!gl?.isValid || !gl.coinGroup?.isValid || this._exampleBusy) return;
         if (gl.isAwaitingTapRewind) {
+            this._exampleRetryCount++;
+            this._exampleSavedShots = null; // Drop stale replay if it ever misses/fouls
             this._exampleShotIdx = Math.max(0, this._exampleShotIdx - 1);
             gl.startTimeReverse();
             return;
@@ -1594,7 +1601,7 @@ export class GameScene extends Component {
         if (coins.length < 2) return;
         if (!lockedShooter && gl.hasPendingShooter) return;
 
-        // 0. If we have a saved winning clear for this stage, replay that exact shot directly!
+        // 0. If we have a fresh v2 saved winning clear for this stage, replay it cleanly!
         const saved = this._exampleSavedShots?.[this._exampleShotIdx] ?? null;
         if (saved) {
             const savedShooter = this._exampleCoins[saved.coinIndex];
@@ -1626,60 +1633,79 @@ export class GameScene extends Component {
                 }, 0.45);
                 return;
             }
-            // Saved shot no longer matches the live board; fall back cleanly to the solver.
             this._exampleSavedShots = null;
         }
 
-        // 1. Prefer the exact authored winning route from CampaignConfig (Stages 1–4)
-        const stageCfg = getStage(this._levelIndex + 1);
-        const drags = stageCfg?.tutorial?.drags ?? [];
-        let shooter: Node | null = null;
-        let bestTarget: Node | null = null;
-
-        if (drags.length > 0 && this._exampleShotIdx < drags.length) {
-            const planned = drags[this._exampleShotIdx];
-            const ps = this._exampleCoins[planned.source];
-            const pt = this._exampleCoins[planned.target];
-            if (ps?.isValid && ps.active && pt?.isValid && pt.active && ps !== pt) {
-                // Only use planned source if it's currently allowed (opening shot or matches relay lock)
-                if (!lockedShooter || ps.getComponent(CoinController)?.allowedOperation) {
-                    shooter = ps;
-                    bestTarget = pt;
-                }
-            }
-        }
-
-        // 2. General winning solver (Stages 5+ or fallback): pick cleanest unobstructed shot
-        if (!shooter) shooter = lockedShooter ?? coins[0];
-        const targets = coins.filter((c) => c !== shooter);
+        // 1. Smart physics-verified winning solver:
+        //    Searches ALL allowed (shooter, target) pairs, prioritizes unobstructed Chain Strikes,
+        //    strictly avoids 2-coin fouls, and calculates exact Carrom friction-matched speed!
         const blockers = gl.getBlockerCircles();
         const r = gl.coinRadius;
+        const candidateShooters: Node[] = [];
+        if (lockedShooter) {
+            candidateShooters.push(lockedShooter);
+        } else {
+            for (const c of coins) {
+                const ctrl = c.getComponent(CoinController);
+                if (ctrl && ctrl.allowedOperation && !ctrl.openingLocked) {
+                    candidateShooters.push(c);
+                }
+            }
+            if (candidateShooters.length === 0) candidateShooters.push(coins[0]);
+        }
 
-        if (!bestTarget || !bestTarget.isValid || !bestTarget.active || bestTarget === shooter) {
-            let bestScore = Infinity;
-            bestTarget = targets[0];
+        const stageCfg = getStage(this._levelIndex + 1);
+        const drags = stageCfg?.tutorial?.drags ?? [];
+        const planned = (drags.length > 0 && this._exampleShotIdx < drags.length) ? drags[this._exampleShotIdx] : null;
+        const plannedShooter = planned ? this._exampleCoins[planned.source] : null;
+        const plannedTarget = planned ? this._exampleCoins[planned.target] : null;
+
+        let shooter: Node = candidateShooters[0];
+        let bestTarget: Node = coins.find((c) => c !== shooter) ?? coins[0];
+        let bestScore = Infinity;
+        let bestHasBehind = false;
+
+        for (const s of candidateShooters) {
+            const targets = coins.filter((c) => c !== s);
             for (const t of targets) {
-                const dxT = t.position.x - shooter.position.x;
-                const dyT = t.position.y - shooter.position.y;
+                const dxT = t.position.x - s.position.x;
+                const dyT = t.position.y - s.position.y;
                 const d = Math.hypot(dxT, dyT);
-                const clearCoins = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, shooter!.position, t.position) >= r * 2.15);
-                const clearBlks = blockers.every((b) => this._segPointDist(b.x, b.y, shooter!.position, t.position) >= b.r + r * 1.1);
-                // Penalize shots where another coin sits directly behind `t` (risk of chain foul)
-                const uxT = dxT / Math.max(1, d);
-                const uyT = dyT / Math.max(1, d);
-                const behindEnd = new Vec3(t.position.x + uxT * 180, t.position.y + uyT * 180, 0);
-                const clearBehind = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, t.position, behindEnd) >= r * 2.1);
+                if (d < r * 1.5) continue;
 
-                const penalty = (clearCoins ? 0 : 10000) + (clearBlks ? 0 : 10000) + (clearBehind ? 0 : 600);
+                const clearCoins = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, s.position, t.position) >= r * 2.35);
+                const clearBlks = blockers.every((b) => this._segPointDist(b.x, b.y, s.position, t.position) >= b.r + r * 1.25);
+                const uxT = dxT / d;
+                const uyT = dyT / d;
+                const behindEnd = new Vec3(t.position.x + uxT * 170, t.position.y + uyT * 170, 0);
+                const clearBehind = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, t.position, behindEnd) >= r * 2.25);
+
+                const triggersChain = !!MemeChainLink.instance?.hasChain(t, s);
+                const isPlanned = (s === plannedShooter && t === plannedTarget && clearCoins && clearBlks);
+                const pairKey = `${s.uuid}:${t.uuid}`;
+                const retryPenalty = this._exampleFailedPairs.has(pairKey) ? 4500 : 0;
+
+                const penalty =
+                    (clearCoins ? 0 : 25000) +
+                    (clearBlks ? 0 : 25000) +
+                    (clearBehind ? 0 : 1200) +
+                    retryPenalty -
+                    (triggersChain ? 2800 : 0) -
+                    (isPlanned ? 900 : 0);
                 const score = d + penalty;
                 if (score < bestScore) {
                     bestScore = score;
+                    shooter = s;
                     bestTarget = t;
+                    bestHasBehind = !clearBehind;
                 }
             }
         }
 
-        // Update top banner with live shot progress + tip
+        if (this._exampleRetryCount > 0) {
+            this._exampleFailedPairs.add(`${shooter.uuid}:${bestTarget.uuid}`);
+        }
+
         const shotNo = this._exampleShotIdx + 1;
         const isFinalShot = coins.length === 2;
         if (this._exampleTipLbl?.isValid) {
@@ -1687,14 +1713,22 @@ export class GameScene extends Component {
             this._exampleTipLbl.string = isFinalShot ? `Final Shot! K.O. · ${tip}` : `Shot ${shotNo} · ${tip}`;
         }
 
-        // Show crisp aim line so the player clearly sees the winning shot before launch
+        // Exact physics-matched Carrom glide speed for current floorFrictionMultiplier:
+        // gentle kiss into target coin so it NEVER blasts into a secondary 2-coin foul!
         this._exampleBusy = true;
         const dx = bestTarget.position.x - shooter.position.x;
         const dy = bestTarget.position.y - shooter.position.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
         const ux = dx / dist;
         const uy = dy / dist;
-        const pull = Math.min(340, Math.max(140, dist * 0.6));
+
+        const effDamp = Math.max(1.2, gl.coinDamping * gl.floorFrictionMultiplier);
+        const overshootPx = bestHasBehind ? 55 : 135;
+        const retryBoost = 1 + Math.min(0.45, this._exampleRetryCount * 0.14);
+        const targetDistPx = Math.max(60, dist - r * 1.4 + overshootPx);
+        const speed = Math.min(180, Math.max(22, ((targetDistPx * effDamp) / 32) * retryBoost));
+        const pull = Math.min(340, Math.max(110, speed / Math.max(0.25, gl.velocityFactor)));
+
         gl.drawAimLine(shooter.position.x, shooter.position.y, ux * pull, uy * pull, shooter);
 
         this.scheduleOnce(() => {
@@ -1702,11 +1736,9 @@ export class GameScene extends Component {
             gl.clearAimLine();
             this._exampleBusy = false;
             if (!shooter?.isValid || !shooter.active || !gl.isWaitingPlayer) return;
-            // Controlled physics-matched speed: strong enough to hit cleanly, avoids blasting into chain fouls!
-            const speed = Math.min(1180, Math.max(480, dist * 3.2 + 160));
             this._exampleShotIdx++;
             gl.launchCoin(shooter, new Vec2(ux * speed, uy * speed));
-        }, 0.5);
+        }, 0.45);
     }
 
     private _segPointDist(px: number, py: number, a: Vec3, b: Vec3): number {
@@ -1723,34 +1755,30 @@ export class GameScene extends Component {
         const uiCanvas = director.getScene()?.getChildByName('UICanvas');
         if (!uiCanvas?.isValid) return;
 
-        // Top-center Example banner with stage-specific Tips & Tricks (matches Ladder's EXAMPLE banner)
+        // Top-center SC Mobile Example banner (compact for portrait phones, zero overlap with top-right icons)
         const banner = new Node('StageExample_Banner');
         banner.layer = uiCanvas.layer;
         uiCanvas.addChild(banner);
-        const bw = 490;
-        const bh = 86;
+        const bw = 370;
+        const bh = 78;
         banner.addComponent(UITransform).setContentSize(bw, bh);
         const bwgt = banner.addComponent(Widget);
         bwgt.isAlignTop = true;
         bwgt.isAbsoluteTop = true;
-        bwgt.top = 10 + HudSafeArea.insets().top;
+        bwgt.top = 74 + HudSafeArea.insets().top;
         bwgt.isAlignHorizontalCenter = true;
         bwgt.horizontalCenter = 0;
+        bwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         bwgt.updateAlignment();
 
-        banner.angle = -1.2;
+        banner.angle = 0;
         const bg = banner.addComponent(Graphics);
-        SketchDraw.box(bg, -bw / 2, -bh / 2, bw, bh, SKETCH_YELLOW, 301, {
-            paperBase: true,
-            scribbleDensity: 13,
-            inkWidth: 2.8,
-            wobble: 2.8,
-        });
+        ScMobileTheme.drawCard(bg, bw, bh, 18, ScMobileTheme.NAVY_DEEP, ScMobileTheme.BLUE, 2, ScMobileTheme.EMERALD);
 
         const stageNum = Math.max(1, this._levelIndex + 1);
         const { tip, trick } = this._stageTipsAndTricks(stageNum);
-        this._makeExampleLbl(banner, 0, 26, bw - 24, 14, new Color(84, 72, 62, 240), `STAGE ${stageNum} · WIN EXAMPLE`);
-        const tipLbl = this._makeExampleLbl(banner, 0, 2, bw - 26, 17, SKETCH_INK, tip);
+        this._makeExampleLbl(banner, 0, 22, bw - 24, 13, ScMobileTheme.EMERALD, `STAGE ${stageNum} · WIN EXAMPLE`);
+        const tipLbl = this._makeExampleLbl(banner, 0, 0, bw - 24, 15, ScMobileTheme.WHITE, tip);
         tipLbl.overflow = Label.Overflow.SHRINK;
         this._exampleTipLbl = tipLbl;
         const trickLbl = this._makeExampleLbl(banner, 0, -22, bw - 26, 14, new Color(64, 56, 48, 235), trick);

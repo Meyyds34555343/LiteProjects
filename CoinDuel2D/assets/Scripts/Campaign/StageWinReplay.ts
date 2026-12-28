@@ -6,7 +6,7 @@ export interface WinReplayShot {
     vy: number;
 }
 
-const KEY_PREFIX = 'coinduel_win_replay_v1_';
+const KEY_PREFIX = 'coinduel_win_replay_v2_';
 
 /**
  * Persists the exact clean winning shot sequence for each cleared Campaign stage
