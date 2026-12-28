@@ -2,6 +2,7 @@ import { Color, Component, director, Graphics, Label, Node, UITransform, Widget,
 import { HudSafeArea } from './HudSafeArea';
 import { Haptics } from './Haptics';
 import { UITweens } from './UITweens';
+import { ScMobileTheme } from './ScMobileTheme';
 import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_YELLOW } from './SketchDraw';
 
 const { ccclass } = _decorator;
@@ -75,16 +76,14 @@ export class LevelGuideHUD extends Component {
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
-        btn.angle = -3.4;
+        btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        SketchDraw.box(g, -s / 2, -s / 2, s, s, SKETCH_YELLOW, 121, {
-            paperBase: false,
-            scribbleDensity: 7,
-            inkWidth: 2.4,
-            wobble: 2.2,
-        });
+        ScMobileTheme.drawCard(g, s, s, 14, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
 
-        this._makeLabel(btn, 0, 0, s, 26, SKETCH_INK).string = '?';
+        const qLbl = this._makeLabel(btn, 0, 0, s, 24, ScMobileTheme.WHITE);
+        qLbl.fontFamily = 'Segoe UI, -apple-system, Roboto, sans-serif';
+        qLbl.enableOutline = false;
+        qLbl.string = '?';
         btn.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             Haptics.tap();

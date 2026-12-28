@@ -1,0 +1,1 @@
+[1,0,0,[["cc.JsonAsset",["_name","json"],1]],[[0,0,1,3]],[[0,"15",{"id":15,"width":800,"height":600,"wall":{"thickness":64},"coins":[{"type":"coin","class":1,"canshot":true,"x":-250,"y":-120},{"type":"coin","class":1,"canshot":true,"x":0,"y":40,"memeId":"coin_magnet","behaviors":["MagnetBehavior"]},{"type":"coin","class":1,"canshot":true,"x":240,"y":-120}]}]],0,0,[],[],[]]

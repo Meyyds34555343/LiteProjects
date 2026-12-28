@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, Color, Graphics, Label, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, view } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, Color, Graphics, Label, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, screen, view } from 'cc';
 import { Bomb } from './Effects/Bomb';
 import { BombCoinMarker } from './BombCoinMarker';
 import { MudController } from './Effects/MudController';
@@ -32,6 +32,9 @@ import { HitboxIndicator } from './UI/HitboxIndicator';
 import { MechanicInteractHUD } from './UI/MechanicInteractHUD';
 import { MemeChainLink } from './Meme/MemeChainLink';
 import { KidArt } from './UI/KidArt';
+import { DustVfxPlayer } from './UI/DustVfxPlayer';
+import { CoinMedallionFrame } from './UI/CoinMedallionFrame';
+import { CARROM_PHYSICS, computeNonlinearDamping, getFloorFrictionMultiplier } from './Physics/CarromPhysicsConfig';
 const { ccclass, property } = _decorator;
 
 enum GamePhase {
@@ -82,6 +85,14 @@ export class GameLogic extends Component {
 
     @property({ tooltip: "硬币滑动阻尼（值越大摩擦越大，减速越快）" })
     public coinDamping: number = 2;
+
+    /** Progressive tabletop friction multiplier (higher in early rounds, slicker in later rounds). */
+    public floorFrictionMultiplier: number = 1.0;
+
+    /** Set round/rank index (1-based) to scale tabletop friction: grippier early, slicker later. */
+    public setDifficultyRound(roundNumber: number): void {
+        this.floorFrictionMultiplier = getFloorFrictionMultiplier(roundNumber);
+    }
 
     @property({ type: HitEffectManager, tooltip: "击中特效管理器（控制拖拽拉近/发射追踪/暂停/震动/粒子/碰撞追踪/恢复）" })
     public hitEffectManager: HitEffectManager | null = null;
@@ -471,7 +482,8 @@ export class GameLogic extends Component {
         return dx * dx + dy * dy <= radius * radius;
     }
 
-    public static readonly WALL_BOUNCE_RESTITUTION = 0.82;
+    /** Rail restitution (lower than metal-on-metal 0.88 so rails absorb realistic impact energy). */
+    public static readonly WALL_BOUNCE_RESTITUTION = CARROM_PHYSICS.wallRestitution;
     public static readonly PIXELS_PER_METER = 32;
     public static readonly POST_WALL_AIM_LENGTH = 50;
 
@@ -981,25 +993,35 @@ export class GameLogic extends Component {
             postBounceMaxLength: this.ladder ? 75 : postBounceLen,
         };
 
+        // True radius-aware CircleCast (swept circle) in BOTH Level Mode & Ladder Mode:
+        // always collect live coins & solid blockers so the aim line predicts exact first contact!
+        const inputs = this._collectAimInputs(fromX, fromY, shooterRadius, shooterCoin);
+        obstacles = inputs.obstacles;
         if (this.enableObstacleAimLine) {
             const launchSpeed = len * this.velocityFactor;
-            if (this.coinDamping > 0) {
+            const effectiveDamping = this.coinDamping * this.floorFrictionMultiplier;
+            if (effectiveDamping > 0) {
                 aimLength = launchSpeed > this.speedThreshold
-                    ? ((launchSpeed - this.speedThreshold) * GameLogic.PIXELS_PER_METER) / this.coinDamping
+                    ? ((launchSpeed - this.speedThreshold) * GameLogic.PIXELS_PER_METER) / effectiveDamping
                     : 0;
             }
-            const inputs = this._collectAimInputs(fromX, fromY, shooterRadius, shooterCoin);
-            obstacles = inputs.obstacles;
             pathOptions = {
                 wallRestitution: aimRestitution,
                 launchSpeed,
-                coinDamping: this.coinDamping,
+                coinDamping: effectiveDamping,
                 speedThreshold: this.speedThreshold,
                 pixelsPerMeter: GameLogic.PIXELS_PER_METER,
                 maxBounces: 1,
                 postBounceMaxLength: postBounceLen,
-                // Level Mode: the bank leg can also show its contact ghost (1-rail bank planning).
                 allowPostBounceContact: !this.ladder,
+                unreliableZones: inputs.unreliableZones,
+            };
+        } else {
+            pathOptions = {
+                wallRestitution: aimRestitution,
+                maxBounces: 1,
+                postBounceMaxLength: this.ladder ? 95 : postBounceLen,
+                allowPostBounceContact: true,
                 unreliableZones: inputs.unreliableZones,
             };
         }
@@ -1021,6 +1043,7 @@ export class GameLogic extends Component {
 
         this._stampAimDots(pts, aimLength, len, contactHit, shooterRadius);
         this._hideAimDots();
+        this._drawCircleCastDeflection(pts, contactHit, shooterCoin, shooterRadius);
         this._updateAimTelemetry(fromX, fromY, dirX, dirY, len, pts);
         HitboxIndicator.instance?.showAimHitboxes(this, shooterCoin, pts, pathOptions.launchSpeed);
         const endPt = pts[pts.length - 1];
@@ -1319,10 +1342,139 @@ export class GameLogic extends Component {
             if (untilDot < 0.001) untilDot = step;
         }
 
-        if (contactHit && this.enableObstacleAimLine) {
+        if (contactHit) {
             this._showGhostCoin(contactHit.x, contactHit.y, shooterRadius, dotR, dotG, dotB, dotMaxAlpha);
         } else {
             this._hideGhostCoin();
+        }
+    }
+
+    /** Secondary deflection vectors Graphics node for CircleCast aim prediction. */
+    private _deflectionGfx: Graphics | null = null;
+
+    /**
+     * Draw secondary CircleCast deflection vectors at the exact predicted impact point:
+     *  - Emerald/Cyan arrow from target center: exact target coin knockback direction.
+     *  - Warm Gold arrow from ghost coin center: exact shooter coin rebound/cut deflection angle
+     *    computed with real 2D elastic circle-circle collision physics using actual coin masses.
+     */
+    private _drawCircleCastDeflection(
+        pts: { x: number; y: number }[],
+        contactHit: { x: number; y: number; obstacleX: number; obstacleY: number; obstacleRadius: number } | null,
+        shooterCoin: Node | undefined,
+        shooterRadius: number,
+    ): void {
+        if (!this.aimGroup?.isValid) return;
+        if (!this._deflectionGfx?.isValid) {
+            const node = new Node('AimDeflectionVectors');
+            node.layer = this.aimGroup.layer ?? 1;
+            this.aimGroup.addChild(node);
+            node.addComponent(UITransform).setContentSize(this.tableWidth, this.tableHeight);
+            this._deflectionGfx = node.addComponent(Graphics);
+        }
+        const g = this._deflectionGfx;
+        g.clear();
+        if (!contactHit || pts.length < 2) {
+            g.node.active = false;
+            return;
+        }
+        g.node.active = true;
+
+        // Incoming unit velocity along the final segment hitting the target
+        const prev = pts[pts.length - 2];
+        const inDx = contactHit.x - prev.x;
+        const inDy = contactHit.y - prev.y;
+        const inLen = Math.hypot(inDx, inDy);
+        if (inLen < 1) return;
+        const vx = inDx / inLen;
+        const vy = inDy / inLen;
+
+        // Normal from ghost coin center -> target center (exact knockback axis!)
+        const nDx = contactHit.obstacleX - contactHit.x;
+        const nDy = contactHit.obstacleY - contactHit.y;
+        const nLen = Math.hypot(nDx, nDy);
+        if (nLen < 1) return;
+        const nx = nDx / nLen;
+        const ny = nDy / nLen;
+
+        const vn = vx * nx + vy * ny;
+        if (vn <= 0.01) return;
+
+        // Identify whether the struck obstacle is a dynamic coin (has RigidBody2D) or a static blocker
+        let targetCoin: Node | null = null;
+        if (this.coinGroup?.isValid) {
+            let bestD = 10;
+            for (const ch of this.coinGroup.children) {
+                if (!ch?.isValid || !ch.active || ch === shooterCoin) continue;
+                if (!ch.getComponent(CoinController)) continue;
+                const d = Math.hypot(ch.position.x - contactHit.obstacleX, ch.position.y - contactHit.obstacleY);
+                if (d < bestD) { bestD = d; targetCoin = ch; }
+            }
+        }
+
+        const vecLen = CARROM_PHYSICS.deflectionVectorLength;
+        const e = targetCoin ? CARROM_PHYSICS.coinRestitution : CARROM_PHYSICS.wallRestitution;
+        const m1 = shooterCoin?.getComponent(RigidBody2D)?.getMass() || 1;
+        const m2 = targetCoin ? (targetCoin.getComponent(RigidBody2D)?.getMass() || 1) : 1e6;
+
+        // 2D elastic collision impulse along normal (nx, ny):
+        // j = (1 + e) * vn / (1/m1 + 1/m2)
+        const j = ((1 + e) * vn) / (1 / m1 + 1 / m2);
+        const sVx = vx - (j / m1) * nx;
+        const sVy = vy - (j / m1) * ny;
+        const sSpd = Math.hypot(sVx, sVy);
+
+        const drawArrow = (x0: number, y0: number, dx: number, dy: number, lenPx: number, color: Color) => {
+            const x1 = x0 + dx * lenPx;
+            const y1 = y0 + dy * lenPx;
+            g.strokeColor = new Color(10, 18, 36, 185);
+            g.lineWidth = 5.0;
+            g.moveTo(x0, y0);
+            g.lineTo(x1, y1);
+            g.stroke();
+
+            g.strokeColor = color;
+            g.lineWidth = 2.8;
+            g.moveTo(x0, y0);
+            g.lineTo(x1, y1);
+            g.stroke();
+
+            // Crisp arrowhead
+            const ah = 10;
+            const px = -dy;
+            const py = dx;
+            g.fillColor = color;
+            g.moveTo(x1 + dx * 3, y1 + dy * 3);
+            g.lineTo(x1 - dx * ah + px * 5.5, y1 - dy * ah + py * 5.5);
+            g.lineTo(x1 - dx * ah - px * 5.5, y1 - dy * ah - py * 5.5);
+            g.close();
+            g.fill();
+        };
+
+        // 1. Target coin knockback direction arrow (vibrant emerald-cyan)
+        if (targetCoin) {
+            const knockScale = Math.min(1.15, Math.max(0.35, (j / m2) * 1.05));
+            drawArrow(
+                contactHit.obstacleX + nx * (contactHit.obstacleRadius * 0.4),
+                contactHit.obstacleY + ny * (contactHit.obstacleRadius * 0.4),
+                nx,
+                ny,
+                vecLen * knockScale,
+                new Color(56, 232, 130, 240),
+            );
+        }
+
+        // 2. Shooter coin rebound/deflection vector (warm gold)
+        if (sSpd > 0.08) {
+            const rScale = Math.min(1.0, Math.max(0.3, sSpd));
+            drawArrow(
+                contactHit.x + (sVx / sSpd) * (shooterRadius * 0.35),
+                contactHit.y + (sVy / sSpd) * (shooterRadius * 0.35),
+                sVx / sSpd,
+                sVy / sSpd,
+                vecLen * 0.85 * rScale,
+                new Color(255, 214, 72, 235),
+            );
         }
     }
 
@@ -1355,11 +1507,17 @@ export class GameLogic extends Component {
             this._aimStopMarker.clear();
             this._aimStopMarker.node.active = false;
         }
+        if (this._deflectionGfx?.isValid) {
+            this._deflectionGfx.clear();
+            this._deflectionGfx.node.active = false;
+        }
     }
 
-    /** 设置游戏物理速度倍率（只改 fixedTimeStep，不重置累积器） */
+    /** 设置游戏物理速度倍率（基于 120Hz 高精度 fixedTimeStep，不重置累积器） */
     private _setGameSpeed(speed: number): void {
-        PhysicsSystem2D.instance.fixedTimeStep = (1 / 60) * speed;
+        PhysicsSystem2D.instance.fixedTimeStep = CARROM_PHYSICS.fixedTimeStep * speed;
+        PhysicsSystem2D.instance.velocityIterations = CARROM_PHYSICS.velocityIterations;
+        PhysicsSystem2D.instance.positionIterations = CARROM_PHYSICS.positionIterations;
         if (speed >= 1) {
             PhysicsSystem2D.instance.resetAccumulator(0);
         }
@@ -1569,6 +1727,7 @@ export class GameLogic extends Component {
         this._run = this.getComponent(RunProgressionManager) ?? this.addComponent(RunProgressionManager);
         this._failHints = this.getComponent(FailureAnalysisManager) ?? this.addComponent(FailureAnalysisManager);
         this._worldStats = this.getComponent(WorldStatsDisplay) ?? this.addComponent(WorldStatsDisplay);
+        MemeChainLink.attach(this);
         this._bindModInterpreter();
     }
 
@@ -1676,6 +1835,9 @@ export class GameLogic extends Component {
 
         // 注册全局碰撞回调
         if (PhysicsSystem2D.instance) {
+            PhysicsSystem2D.instance.fixedTimeStep = CARROM_PHYSICS.fixedTimeStep;
+            PhysicsSystem2D.instance.velocityIterations = CARROM_PHYSICS.velocityIterations;
+            PhysicsSystem2D.instance.positionIterations = CARROM_PHYSICS.positionIterations;
             PhysicsSystem2D.instance.on(Contact2DType.BEGIN_CONTACT, this._onBeginContact, this);
         }
 
@@ -1707,7 +1869,7 @@ export class GameLogic extends Component {
             // PhysicsSystem2D is a global singleton: a scene change during rewind,
             // hit-pause (speed 0) or Perfect slow-mo would otherwise leak into the next mode.
             physics.enable = true;
-            physics.fixedTimeStep = 1 / 60;
+            physics.fixedTimeStep = CARROM_PHYSICS.fixedTimeStep;
             physics.resetAccumulator(0);
         }
         this._isSlowMotion = false;
@@ -2562,12 +2724,14 @@ export class GameLogic extends Component {
                     break;
                 }
             }
-            let target = inMud ? this.mudDamping : this.coinDamping;
+            const vel = rb.linearVelocity;
+            const speed = Math.hypot(vel.x, vel.y);
+            const baseHigh = Math.min(this.coinDamping, CARROM_PHYSICS.highSpeedDamping) * this.floorFrictionMultiplier;
+            let target = inMud ? this.mudDamping : computeNonlinearDamping(speed, baseHigh) * (0.35 + 0.65 * this.floorFrictionMultiplier);
             // Smooth detail: sink-squash when a moving coin splashes in, little hop when it pops back out.
             const wasInMud = this._coinsInMud.has(coin);
             if (inMud !== wasInMud) {
                 const ctrl = coin.getComponent(CoinController);
-                const speed = rb.linearVelocity.length();
                 if (inMud) {
                     this._coinsInMud.add(coin);
                     if (ctrl && speed > 0.6) ctrl.jelly(0.3, 0, 1);
@@ -2581,10 +2745,37 @@ export class GameLogic extends Component {
                 const heavy = coin.getComponent(HeavyBehavior);
                 if (heavy) {
                     const resist = Math.max(0, Math.min(1, heavy.mudResist));
-                    target = this.coinDamping + (this.mudDamping - this.coinDamping) * (1 - resist);
+                    target = baseHigh + (this.mudDamping - baseHigh) * (1 - resist);
                 }
             }
-            if (rb.linearDamping !== target) rb.linearDamping = target;
+            if (Math.abs(rb.linearDamping - target) > 0.02) rb.linearDamping = target;
+
+            // Crisp stop below static-friction snap threshold (unless currently resting inside a directional slide tile)
+            const ctrl = coin.getComponent(CoinController);
+            let inSlide = false;
+            for (let si = 0; si < this._slides.length; si++) {
+                const s = this._slides[si];
+                if (!s.node?.isValid) continue;
+                if (Math.abs(coin.position.x - s.node.position.x) <= s.hw && Math.abs(coin.position.y - s.node.position.y) <= s.hh) {
+                    inSlide = true;
+                    break;
+                }
+            }
+            if (!ctrl?.isDragging && !inSlide && speed > 0 && speed < CARROM_PHYSICS.stopSnapSpeed) {
+                rb.linearVelocity = new Vec2(0, 0);
+                rb.angularVelocity = 0;
+                continue;
+            }
+
+            // Subtle spin-induced curve (Magnus / table-friction "English") while sliding
+            const omega = rb.angularVelocity;
+            if (!ctrl?.isDragging && Math.abs(omega) > 0.15 && speed > 0.4) {
+                const ux = vel.x / speed;
+                const uy = vel.y / speed;
+                // Perpendicular lateral acceleration proportional to angularVelocity * speed
+                const curve = CARROM_PHYSICS.spinCurveStrength * omega * Math.min(speed, 18) * (1 / 60);
+                rb.linearVelocity = new Vec2(vel.x - uy * curve, vel.y + ux * curve);
+            }
         }
     }
 
@@ -2745,10 +2936,16 @@ export class GameLogic extends Component {
         const ft = this._hudReserve = Math.min(0.3, Math.max(0, hudReserve));
         const fb = this._hudReserveBottom = Math.min(0.3, Math.max(0, bottomReserve));
         const size = view.getVisibleSize();
-        const aspect = size.width / Math.max(1, size.height);
-        const margin = 6;
-        const halfH = this.tableHeight / 2 + margin;
-        const halfW = this.tableWidth / 2 + margin;
+        const winSize = screen.windowSize;
+        // Always use the real framebuffer aspect ratio so narrow phones (9:19.5 / 9:20) never clip left/right rails!
+        const aspect = (winSize && winSize.width > 0 && winSize.height > 0)
+            ? (winSize.width / winSize.height)
+            : (size.width / Math.max(1, size.height));
+        // Phone-safe outer margins so wooden rails & corner brackets never clip on any phone aspect ratio.
+        const marginX = 44;
+        const marginY = 32;
+        const halfH = this.tableHeight / 2 + marginY;
+        const halfW = this.tableWidth / 2 + marginX;
         const innerHalf = this.tableHeight / 2 - this.wallThickness;
 
         // Smallest zoom where the table edges are on screen and the coin area (inside
@@ -2845,34 +3042,37 @@ export class GameLogic extends Component {
             // 例外：已经穿过缺口、飞离桌面外沿的硬币不能再被拉回来（那等于反悔一次合法掉落）。
             // 封闭桌面（没有缺口）则不受此限，任何距离都夹回墙内。
             const closedTable = this.gaps.length === 0;
-            const withinWallBand = (v: number) => Math.abs(v) <= hw + this.coinRadius;
+            // Separate X (hw) and Y (hh) bands — critical on tall Portrait tables where hh > hw!
+            // Also never allow a coin to pass through a solid wall segment (only through an actual visible gap).
+            const withinWallBandX = (x: number) => Math.abs(x) <= hw + this.coinRadius * 1.5;
+            const withinWallBandY = (y: number) => Math.abs(y) <= hh + this.coinRadius * 1.5;
 
             const ricochet = coin.getComponent(RicochetBehavior);
             const wallRest = ricochet
                 ? ricochet.previewRestitution(GameLogic.WALL_BOUNCE_RESTITUTION)
                 : GameLogic.WALL_BOUNCE_RESTITUTION;
-            if (pos.x > halfW && (closedTable || withinWallBand(pos.x))) {
-                if (!inGap(1, pos.y)) {
+            if (pos.x > halfW) {
+                if (!inGap(1, pos.y) && (closedTable || withinWallBandX(pos.x) || Math.abs(pos.y) <= hh)) {
                     newX = halfW;
                     clamped = true;
                     if (vel.x > 0) { newVx = -vel.x * wallRest; bounced = true; }
                 }
-            } else if (pos.x < -halfW && (closedTable || withinWallBand(pos.x))) {
-                if (!inGap(3, pos.y)) {
+            } else if (pos.x < -halfW) {
+                if (!inGap(3, pos.y) && (closedTable || withinWallBandX(pos.x) || Math.abs(pos.y) <= hh)) {
                     newX = -halfW;
                     clamped = true;
                     if (vel.x < 0) { newVx = -vel.x * wallRest; bounced = true; }
                 }
             }
 
-            if (pos.y > halfH && (closedTable || withinWallBand(pos.y))) {
-                if (!inGap(0, pos.x)) {
+            if (pos.y > halfH) {
+                if (!inGap(0, pos.x) && (closedTable || withinWallBandY(pos.y) || Math.abs(pos.x) <= hw)) {
                     newY = halfH;
                     clamped = true;
                     if (vel.y > 0) { newVy = -vel.y * wallRest; bounced = true; }
                 }
-            } else if (pos.y < -halfH && (closedTable || withinWallBand(pos.y))) {
-                if (!inGap(2, pos.x)) {
+            } else if (pos.y < -halfH) {
+                if (!inGap(2, pos.x) && (closedTable || withinWallBandY(pos.y) || Math.abs(pos.x) <= hw)) {
                     newY = -halfH;
                     clamped = true;
                     if (vel.y < 0) { newVy = -vel.y * wallRest; bounced = true; }
@@ -2891,6 +3091,24 @@ export class GameLogic extends Component {
             }
 
             if (clamped) {
+                // Wall-scrape spin & spin rebound kick ("English") on rail bounce
+                if (bounced) {
+                    const hitXWall = newVx !== vel.x;
+                    const hitYWall = newVy !== vel.y;
+                    let omega = rb.angularVelocity;
+                    if (hitXWall) {
+                        const sign = newX > 0 ? 1 : -1; // right rail = +1, left rail = -1
+                        newVy += omega * CARROM_PHYSICS.wallSpinKickFactor * sign;
+                        omega += -vel.y * CARROM_PHYSICS.wallScrapeSpinFactor * sign;
+                    }
+                    if (hitYWall) {
+                        const sign = newY > 0 ? 1 : -1; // top rail = +1, bottom rail = -1
+                        newVx += -omega * CARROM_PHYSICS.wallSpinKickFactor * sign;
+                        omega += vel.x * CARROM_PHYSICS.wallScrapeSpinFactor * sign;
+                    }
+                    const maxW = CARROM_PHYSICS.maxAngularVelocity;
+                    rb.angularVelocity = Math.max(-maxW, Math.min(maxW, omega));
+                }
                 coin.setPosition(newX, newY, 0);
                 rb.linearVelocity = new Vec2(newVx, newVy);
             }
@@ -3040,6 +3258,8 @@ export class GameLogic extends Component {
         // 记录第一枚被撞的硬币（case 1 时锁定为下一发起手子弹）
         if (!this._lastHitCoin) {
             this._lastHitCoin = hitCoin;
+            // Snapshot the promised Chain Strike cluster at exact impact time before knockback pushes coins apart.
+            MemeChainLink.instance?.captureImpactChain(hitCoin, this._activeShotCoin);
         }
     }
 
@@ -3447,7 +3667,9 @@ export class GameLogic extends Component {
             this.hitEffectManager?.shakeCamera(0.65, dir, 44);
             this.hitEffectManager?.punchZoom(1.6);
             Haptics.finisher();
-            if (at) JuiceKit.lastCoinFinisher(this.coinGroup, at, dir.x, dir.y);
+            if (at) {
+                JuiceKit.lastCoinFinisher(this.coinGroup, at, dir.x, dir.y);
+            }
             SoundManager.instance?.playSecondaryCollision(1.45);
         } else {
             const isBank = this._preHitWallBounces >= 1;
@@ -3466,6 +3688,7 @@ export class GameLogic extends Component {
         // Smooth jelly wobble on both struck coin and striker coin, scaled by impact force.
         const eff = isFinisher ? 1 : Math.min(1, strength + (this._preHitWallBounces >= 1 ? 0.25 : 0));
         const hitCtrl = hit.getComponent(CoinController);
+        CoinMedallionFrame.blinkOnHit(hit);
         if (hitCtrl) {
             hitCtrl.jelly(0.35 + eff * 0.65, dir.x, dir.y);
         } else {
@@ -3481,6 +3704,7 @@ export class GameLogic extends Component {
 
         // Softer jelly recoil on the striker coin.
         if (shot?.isValid && shot !== hit) {
+            CoinMedallionFrame.blinkOnHit(shot, 0.22);
             shot.getComponent(CoinController)?.jelly(0.2 + eff * 0.4, dir.x, dir.y);
         }
     }
@@ -3648,6 +3872,7 @@ export class GameLogic extends Component {
             if (!item.node.isValid) continue;
             item.node.active = true;
             item.node.setPosition(item.toX, item.toY, 0);
+            item.node.angle = 0;
             const body = item.node.getComponent(RigidBody2D);
             if (body) {
                 if (body.type !== ERigidBody2DType.Dynamic) body.type = ERigidBody2DType.Dynamic;
@@ -3799,6 +4024,7 @@ export class GameLogic extends Component {
     /** 发射硬币：委托 HitEffectManager 处理发射特效，然后进入物理模拟 */
     public launchCoin(coin: Node, velocity: Vec2): void {
         MemeChainLink.setFacing(coin, velocity.x, velocity.y);
+        MemeChainLink.instance?.clearImpactCapture();
         this.setActiveShotCoin(coin);
         this._doLaunch(coin, velocity);
     }
@@ -3819,6 +4045,7 @@ export class GameLogic extends Component {
         const pitch = Math.min(1.5, 1 + this._combo * 0.1);
         // Release kick: vibration and a small recoil opposite the flick, both scaled by power.
         const power = Math.min(1, velocity.length() / Math.max(1, this.velocityFactor * 400));
+        DustVfxPlayer.spawnLaunchBlast(this.coinGroup, coin.position, velocity.x, velocity.y, 0.72 + power * 0.42);
         // In Ladder, only the player's own flicks buzz (the AI sets its state to 'resolving' before launching).
         if (!this.ladder || this.ladder.canPlayerLaunch?.(coin) !== false) Haptics.launch(power);
         if (power > 0.5) this.hitEffectManager?.shakeCamera(0.1, new Vec2(-velocity.x, -velocity.y), 3 + power * 5);

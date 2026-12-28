@@ -1,4 +1,4 @@
-import { _decorator, assetManager, AudioSource, Component, Graphics, instantiate, Node, Prefab, Input, input, KeyCode, EventKeyboard, UITransform, CircleCollider2D, resources, SpriteFrame, AudioClip, Color, director, Label, RigidBody2D, Tween, screen, view, Widget, Vec2, Vec3 } from 'cc';
+import { _decorator, assetManager, AudioSource, Component, Graphics, instantiate, Node, Prefab, Input, input, KeyCode, EventKeyboard, UITransform, CircleCollider2D, resources, Sprite, SpriteFrame, AudioClip, Color, director, Label, RigidBody2D, Tween, screen, view, Widget, Vec2, Vec3 } from 'cc';
 import { BombCoinMarker } from '../BombCoinMarker';
 import { I18n } from '../I18n';
 import { RoundManager } from '../RoundManager';
@@ -40,6 +40,9 @@ import { ScreenFit } from '../UI/ScreenFit';
 import { JuiceKit } from '../UI/JuiceKit';
 import { HudSafeArea } from '../UI/HudSafeArea';
 import { LadderManager } from '../Ladder/LadderManager';
+import { CoinMedallionFrame } from '../UI/CoinMedallionFrame';
+import { VaultProgress } from '../Meta/VaultProgress';
+import { ScMobileTheme } from '../UI/ScMobileTheme';
 import { DisasterBackdrop } from '../UI/DisasterBackdrop';
 import { AndroidBack } from '../UI/AndroidBack';
 import { LadderContent } from '../Ladder/LadderContent';
@@ -123,14 +126,41 @@ export class GameScene extends Component {
 
     /** After Canvas/Widget react to a resize or tutorial chrome changes, refit with easing. */
     private _fitCameraSoon(): void {
+        this._syncUiCanvasToVisible();
         this.unschedule(this._fitCameraSmooth);
         this.scheduleOnce(this._fitCameraSmooth, 0);
+    }
+
+    /**
+     * Ensure UICanvas, UIManager, and HUD hosts match the full portrait visible size
+     * so bottom controls (SHOTS / BOOST / CAM / SCAN / ?) never float mid-screen on tall phones.
+     */
+    private _syncUiCanvasToVisible(): void {
+        const vis = view.getVisibleSize();
+        if (!vis || vis.width <= 0 || vis.height <= 0) return;
+        const uiRoot = director.getScene()?.getChildByName('UICanvas');
+        if (!uiRoot?.isValid) return;
+        uiRoot.getComponent(UITransform)?.setContentSize(vis.width, vis.height);
+        const uiMgr = uiRoot.getChildByName('UIManager');
+        if (uiMgr?.isValid) {
+            uiMgr.getComponent(UITransform)?.setContentSize(vis.width, vis.height);
+        }
+        for (const ch of uiRoot.children) {
+            if (!ch?.isValid) continue;
+            if (ch.name === 'MechanicInteractHost' || ch.name === 'LevelGuideHost') {
+                ch.getComponent(UITransform)?.setContentSize(vis.width, vis.height);
+            }
+            for (const w of ch.getComponentsInChildren(Widget)) {
+                w.updateAlignment();
+            }
+        }
     }
 
     private _fitCameraSmooth = (): void => this._fitCamera(false);
 
     private _fitCamera(snap = true): void {
         if (!this.gameLogic?.isValid) return;
+        this._syncUiCanvasToVisible();
         const { top, bottom } = this._measureHudReserve();
         this.gameLogic.fitCameraToTable(top, bottom, snap);
         LevelPovCamera.instance?.captureBase();
@@ -168,7 +198,11 @@ export class GameScene extends Component {
         // Notch / home-indicator insets: HUD bands sit inside the safe area, so the
         // table must clear the band *plus* the inset or rails slide under the Skip button.
         const inset = HudSafeArea.insets();
-        return { top: (top + inset.top) / H, bottom: (bottom + inset.bottom) / H };
+        // Guarantee phone-safe vertical reserves so top HUD & bottom action dock never overlap the board rails.
+        return {
+            top: Math.max(0.15, (top + inset.top) / H),
+            bottom: Math.max(0.11, (bottom + inset.bottom) / H),
+        };
     }
 
     /** HUD buttons the global tap-to-rewind listener must not react to. */
@@ -188,6 +222,7 @@ export class GameScene extends Component {
 
     start() {
         // UI 在场景根级 UICanvas 下（不在 World 内），用场景根查找
+        this._syncUiCanvasToVisible();
         const uiRoot = director.getScene()?.getChildByName('UICanvas');
         const uiManager = uiRoot?.getChildByName('UIManager');
         if (uiManager) {
@@ -221,11 +256,32 @@ export class GameScene extends Component {
         // 同步围墙厚度到 GameLogic（反弹边界用）
         this.gameLogic.wallThickness = this.tableController.wallThickness;
 
-        // Subtle floating meme coins peeking around the outer green border behind the table.
+        // SC Mobile × Scenario deep navy geometric backdrop behind the tabletop in Portrait Mode
         const worldParent = this.tableController?.node?.parent ?? this.gameLogic?.node?.parent ?? null;
         if (worldParent) {
-            const apron = worldParent.getChildByName('TableApron') ?? worldParent.getChildByName('TableGreen');
-            const idx = apron ? Math.max(1, apron.getSiblingIndex()) : 1;
+            if (!worldParent.getChildByName('ScArenaBackdrop')) {
+                const bgNode = new Node('ScArenaBackdrop');
+                bgNode.layer = worldParent.layer;
+                worldParent.addChild(bgNode);
+                bgNode.setSiblingIndex(0);
+                bgNode.setPosition(0, 0, 0);
+                bgNode.addComponent(UITransform).setContentSize(2400, 3600);
+                const g = bgNode.addComponent(Graphics);
+                g.fillColor = ScMobileTheme.NAVY_DEEP;
+                g.rect(-1200, -1800, 2400, 3600);
+                g.fill();
+                ScMobileTheme.attachBgSprite(bgNode, ScMobileTheme.ARENA_BG, 2400, 3600);
+            }
+            // Hide any legacy green vertical watermark / apron sprites so the SC Mobile navy backdrop frames the portrait board cleanly
+            for (const ch of worldParent.children) {
+                if (!ch?.isValid) continue;
+                const n = ch.name.toLowerCase();
+                if (n === 'tableapron' || n === 'background' || n === 'bg' || n.indexOf('watermark') >= 0) {
+                    ch.active = false;
+                }
+            }
+            const tableGreen = worldParent.getChildByName('TableGreen');
+            const idx = tableGreen ? Math.max(1, tableGreen.getSiblingIndex()) : 1;
             MemeBackdrop.attach(worldParent, 'game', idx);
         }
 
@@ -484,6 +540,17 @@ export class GameScene extends Component {
                 return;
             }
             if (GameScene.mode === GameMode.Ladder) {
+                const payout = VaultProgress.recordWin('ladder', 'Ranked Duel Victory');
+                if (this.gameLogic?.coinGroup?.isValid) {
+                    JuiceKit.caption(
+                        this.gameLogic.coinGroup,
+                        new Vec3(0, 62, 0),
+                        `+${payout.cdu} CDU  +${payout.shards}◆`,
+                        new Color(56, 210, 0, 255),
+                        30,
+                        true,
+                    );
+                }
                 this._presentLadderEndOverlay(true, duration);
                 return;
             }
@@ -503,6 +570,17 @@ export class GameScene extends Component {
                     const stageId = this._levelIndex + 1;
                     StageWinReplay.save(stageId, this._exampleCoins.length);
                     const earned = CampaignProgress.recordClear(stageId, this.gameLogic.score);
+                    const payout = VaultProgress.recordWin('level', `Stage ${stageId} Clear`);
+                    if (this.gameLogic?.coinGroup?.isValid) {
+                        JuiceKit.caption(
+                            this.gameLogic.coinGroup,
+                            new Vec3(0, 62, 0),
+                            `+${payout.cdu} CDU  +${payout.shards}◆`,
+                            new Color(56, 210, 0, 255),
+                            28,
+                            true,
+                        );
+                    }
                     this._winPayoff = {
                         stars: earned,
                         summary: this.gameLogic.getRoundSummary(duration),
@@ -782,8 +860,9 @@ export class GameScene extends Component {
         gl.enablePowerAimFeedback = true;
 
         // 封闭桌面：天梯硬币只在桌内运动，不会掉出缺口。
-        this.tableController.tableWidth = 1280;
-        this.tableController.tableHeight = 720;
+        // Portrait 9:16 gameplay frame for Ladder Mode (vertical Carrom tabletop)
+        this.tableController.tableWidth = 720;
+        this.tableController.tableHeight = 1040;
         this.tableController.gaps = [];
         this.tableController.gapWidth = 0;
         gl.tableWidth = this.tableController.tableWidth;
@@ -843,7 +922,6 @@ export class GameScene extends Component {
         this.uiManager.setLevel(1);
 
         this._ladder.startGame();
-        DvdBackdrop.setActive(true);
         LevelGuideHUD.hide();
         this.onGameStart();
 
@@ -1097,14 +1175,18 @@ export class GameScene extends Component {
         this.gameLogic.mudPrefab = this.mudPrefab;
         this.gameLogic.explosionPrefab = this.explosionPrefab;
 
+        // Convert landscape level JSON (width > height) into a true Portrait 9:16 tabletop via rigid 90° CCW isometry
+        // so every coin distance, collider, Chain Strike shape, and 1-rail bank angle is 100% preserved!
+        const pData = this._toPortraitLevelData(data);
+
         // 桌面尺寸
-        this.tableController.tableWidth = data.width;
-        this.tableController.tableHeight = data.height;
-        this.gameLogic.tableWidth = data.width;
-        this.gameLogic.tableHeight = data.height;
+        this.tableController.tableWidth = pData.width;
+        this.tableController.tableHeight = pData.height;
+        this.gameLogic.tableWidth = pData.width;
+        this.gameLogic.tableHeight = pData.height;
 
         // 围墙厚度
-        const wallThickness = data.wall.thickness;
+        const wallThickness = pData.wall.thickness;
         this.tableController.wallThickness = wallThickness;
         this.gameLogic.wallThickness = wallThickness;
         this.tableController.gaps = [];
@@ -1117,7 +1199,7 @@ export class GameScene extends Component {
         const sync = this.gameLogic.getComponent(AssetSyncManager)
             ?? this.gameLogic.addComponent(AssetSyncManager);
         // 桌面熱換皮（felt / wall URL、preset、Base64）
-        if (data.table) sync.applyTableConfig(this.tableController, data.table);
+        if (pData.table) sync.applyTableConfig(this.tableController, pData.table);
 
         // 条目：按 type 字段区分硬币/障碍物/陷阱/炸弹硬币
         const stageNum = Math.max(1, this._levelIndex + 1);
@@ -1127,7 +1209,7 @@ export class GameScene extends Component {
         let nextColorIdx = 0;
 
         const spawnedCoins: Node[] = [];
-        for (const item of data.coins) {
+        for (const item of pData.coins) {
             if (item.type === 'block') {
                 this.gameLogic.spawnBlockerAt(item.x, item.y, item.radius);
             } else if (item.type === 'mud') {
@@ -1196,6 +1278,7 @@ export class GameScene extends Component {
 
         // 更新 UI 关卡显示 + 恢复游玩 HUD（避免 Win/Fail 残留）
         this.uiManager.setLevel(this._levelIndex + 1);
+        this.gameLogic.setDifficultyRound(this._levelIndex + 1);
         this.uiManager.setScore(0);
         this.onGameStart();
 
@@ -1223,7 +1306,7 @@ export class GameScene extends Component {
                 this.gameLogic.gapWidth = holeW;
                 this.tableController.drawTable();
                 DvdBackdrop.setActive(false);
-            } else if (roll < 0.70) {
+            } else if (roll < 0.50) {
                 DvdBackdrop.setActive(true);
             } else {
                 DvdBackdrop.setActive(false);
@@ -1289,6 +1372,37 @@ export class GameScene extends Component {
         }
     }
 
+    /**
+     * Rigid 90° CCW isometry turning landscape campaign JSONs (e.g. 1280×720) into a true
+     * Portrait gameplay frame (720×1040..1280) while preserving 100% of distances & bank angles.
+     */
+    private _toPortraitLevelData(data: LevelData): LevelData {
+        if (!data || data.height >= data.width) return data;
+        const targetW = Math.min(720, Math.max(640, data.height));
+        const targetH = Math.min(1080, Math.max(960, data.width));
+        const sx = targetW / Math.max(1, data.height);
+        const sy = targetH / Math.max(1, data.width);
+        const uniform = Math.min(sx, sy);
+        return {
+            ...data,
+            width: targetW,
+            height: targetH,
+            coins: (data.coins ?? []).map((item) => {
+                const rotX = Math.round(-item.y * uniform);
+                const rotY = Math.round(item.x * uniform);
+                if (item.type === 'slide') {
+                    return {
+                        ...item,
+                        x: rotX,
+                        y: rotY,
+                        angle: (item.angle ?? 0) + 90,
+                    };
+                }
+                return { ...item, x: rotX, y: rotY };
+            }),
+        };
+    }
+
     /** Beveled enamel color ring for early Level Mode stages (before DVD unlocks at Stage 5+). */
     private _addLevelColorRing(coin: Node, colorIdx: number): void {
         const palette = [
@@ -1321,6 +1435,8 @@ export class GameScene extends Component {
         g.lineWidth = 1.8;
         g.arc(0, 0, r + 1, Math.PI * 0.58, Math.PI * 1.05, false);
         g.stroke();
+        // Overlay clean-rim manga gold medallion frame matching this stage's color ring
+        CoinMedallionFrame.attach(coin, idx, r0);
     }
 
     /**

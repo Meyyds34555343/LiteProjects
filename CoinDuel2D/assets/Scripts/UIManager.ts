@@ -11,7 +11,7 @@ import { MemeRewardPopup } from './UI/MemeRewardPopup';
 import { TargetIndicator } from './Effects/TargetIndicator';
 import { Haptics } from './UI/Haptics';
 import { Graphics, Widget } from 'cc';
-import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from './UI/SketchDraw';
+import { ScMobileTheme } from './UI/ScMobileTheme';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIManager')
@@ -72,17 +72,90 @@ export class UIManager extends Component {
             this.buttonMusicSwith.node.on(Button.EventType.CLICK, this._onMusicClick, this);
             this._setupVibrationButton();
         }
-        // Restyle in-game HUD controls into the shared kid-crayon sketchbook style
-        SketchDraw.sketchifyNode(this.buttonBack?.node, SKETCH_RED, 701, { tilt: 2.2, keepSprite: true, scribbleDensity: 7 });
-        SketchDraw.sketchifyNode(this.buttonMusicSwith?.node, SKETCH_BLUE, 702, { tilt: -2.0, keepSprite: true, scribbleDensity: 7 });
-        SketchDraw.sketchifyNode(this.uiLevelPanel, SKETCH_YELLOW, 703, { tilt: -1.6, paperBase: true, scribbleDensity: 11 });
-        SketchDraw.sketchifyNode(this.uiScorePanel, SKETCH_GREEN, 704, { tilt: 1.4, paperBase: true, scribbleDensity: 11 });
+        // Restyle in-game HUD controls into sleek compact SC Mobile portrait chrome (52x52 icons, zero overlap)
+        this._styleCompactIconBtn(this.buttonBack?.node, '←', ScMobileTheme.RED, 16);
+        this._styleCompactIconBtn(this.buttonMusicSwith?.node, this._musicOn ? '♪' : '✕', ScMobileTheme.BLUE, 78);
+        this._positionPortraitTopPill(this.uiLevelPanel, 152, 46, 16, 16, 'left');
+        this._positionPortraitTopPill(this.uiScorePanel, 186, 46, 16, 178, 'left');
+        this._positionPortraitTopPill(this.labelCoinsLeft?.node, 118, 38, 70, 16, 'left');
+        ScMobileTheme.styleHudNode(this.uiLevelPanel, ScMobileTheme.NAVY_DEEP, ScMobileTheme.BLUE, { radius: 14, accentTop: ScMobileTheme.EMERALD, useHudArt: true });
+        ScMobileTheme.styleHudNode(this.uiScorePanel, ScMobileTheme.NAVY_DEEP, ScMobileTheme.EMERALD, { radius: 14, accentTop: ScMobileTheme.BLUE });
         if (this.labelCoinsLeft?.node?.isValid) {
-            SketchDraw.sketchifyNode(this.labelCoinsLeft.node, SKETCH_PAPER, 706, { tilt: -1.0, paperBase: true, scribbleDensity: 12 });
-            SketchDraw.styleLabel(this.labelCoinsLeft, true);
+            ScMobileTheme.styleHudNode(this.labelCoinsLeft.node, ScMobileTheme.NAVY_GLASS, ScMobileTheme.BLUE_GLOW, { radius: 12 });
         }
-        if (this.labelLevel) SketchDraw.styleLabel(this.labelLevel, true);
-        if (this.labelScore) SketchDraw.styleLabel(this.labelScore, true);
+    }
+
+    /** Keep Level / Score / Left pills cleanly separated in 720px portrait width. */
+    private _positionPortraitTopPill(
+        node: Node | null | undefined,
+        w: number,
+        h: number,
+        top: number,
+        left: number,
+        align: 'left' | 'center',
+    ): void {
+        if (!node?.isValid) return;
+        const ut = node.getComponent(UITransform);
+        if (ut) ut.setContentSize(w, h);
+        const wgt = node.getComponent(Widget) ?? node.addComponent(Widget);
+        wgt.isAlignTop = true;
+        wgt.isAbsoluteTop = true;
+        wgt.top = top;
+        if (align === 'left') {
+            wgt.isAlignLeft = true;
+            wgt.isAbsoluteLeft = true;
+            wgt.left = left;
+            wgt.isAlignRight = false;
+            wgt.isAlignHorizontalCenter = false;
+        } else {
+            wgt.isAlignHorizontalCenter = true;
+            wgt.horizontalCenter = 0;
+            wgt.isAlignLeft = false;
+            wgt.isAlignRight = false;
+        }
+        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        wgt.updateAlignment();
+    }
+
+    /** Turn legacy landscape Back/Music buttons into crisp 52x52 SC Mobile top-right icon pills. */
+    private _styleCompactIconBtn(node: Node | null | undefined, glyph: string, border: Color, rightOffset: number): void {
+        if (!node?.isValid) return;
+        node.angle = 0;
+        node.setScale(1, 1, 1);
+        const ut = node.getComponent(UITransform);
+        if (ut) ut.setContentSize(52, 52);
+        const sp = node.getComponent(Sprite);
+        if (sp) sp.enabled = false;
+        const wgt = node.getComponent(Widget) ?? node.addComponent(Widget);
+        wgt.isAlignTop = true;
+        wgt.isAbsoluteTop = true;
+        wgt.top = 14;
+        wgt.isAlignRight = true;
+        wgt.isAbsoluteRight = true;
+        wgt.right = rightOffset;
+        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        wgt.updateAlignment();
+
+        ScMobileTheme.styleHudNode(node, ScMobileTheme.NAVY_CARD, border, { radius: 14, keepSprite: false });
+
+        let ico = node.getChildByName('ScIconGlyph');
+        if (!ico) {
+            ico = new Node('ScIconGlyph');
+            ico.layer = node.layer;
+            node.addChild(ico);
+            ico.addComponent(UITransform).setContentSize(48, 48);
+        }
+        ico.setSiblingIndex(node.children.length - 1);
+        const lbl = ico.getComponent(Label) ?? ico.addComponent(Label);
+        lbl.useSystemFont = true;
+        lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, sans-serif';
+        lbl.isBold = true;
+        lbl.fontSize = 24;
+        lbl.lineHeight = 28;
+        lbl.color = ScMobileTheme.WHITE;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        lbl.string = glyph;
     }
 
     private _vibeNode: Node | null = null;
@@ -101,8 +174,8 @@ export class UIManager extends Component {
         const parent = music?.parent;
         const mt = music?.getComponent(UITransform);
         if (!music || !parent || !mt || this._vibeNode) return;
-        const w = mt.width * Math.abs(music.scale.x);
-        const h = mt.height * Math.abs(music.scale.y);
+        const w = 52;
+        const h = 52;
 
         const node = new Node('BtnVibration');
         node.layer = music.layer;
@@ -110,28 +183,19 @@ export class UIManager extends Component {
         node.setSiblingIndex(music.getSiblingIndex());
         node.addComponent(UITransform).setContentSize(w, h);
 
-        const mw = music.getComponent(Widget);
-        if (mw && mw.isAlignRight) {
-            const vw = node.addComponent(Widget);
-            vw.isAlignRight = true;
-            vw.isAbsoluteRight = mw.isAbsoluteRight;
-            vw.right = mw.right + (mw.isAbsoluteRight ? w + 14 : 0);
-            if (mw.isAlignTop) { vw.isAlignTop = true; vw.isAbsoluteTop = mw.isAbsoluteTop; vw.top = mw.top; }
-            vw.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-            vw.updateAlignment();
-            if (!mw.isAbsoluteRight) node.setPosition(music.position.x - w - 14, music.position.y, 0);
-        } else {
-            node.setPosition(music.position.x - w - 14, music.position.y, 0);
-        }
+        const vw = node.addComponent(Widget);
+        vw.isAlignRight = true;
+        vw.isAbsoluteRight = true;
+        vw.right = 140;
+        vw.isAlignTop = true;
+        vw.isAbsoluteTop = true;
+        vw.top = 14;
+        vw.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        vw.updateAlignment();
 
-        node.angle = 2.4;
+        node.angle = 0;
         const g = node.addComponent(Graphics);
-        SketchDraw.box(g, -w / 2 + 2, -h / 2 + 2, w - 4, h - 4, SKETCH_YELLOW, 705, {
-            paperBase: false,
-            scribbleDensity: 7,
-            inkWidth: 2.4,
-            wobble: 2.0,
-        });
+        ScMobileTheme.drawCard(g, w - 2, h - 2, 14, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
 
         const ln = new Node('Icon');
         ln.layer = node.layer;
@@ -189,6 +253,12 @@ export class UIManager extends Component {
     /** 根据当前开关状态刷新按钮图片 */
     private _updateMusicIcon(): void {
         if (!this.buttonMusicSwith) return;
+        const glyph = this.buttonMusicSwith.node.getChildByName('ScIconGlyph')?.getComponent(Label);
+        if (glyph) {
+            glyph.string = this._musicOn ? '♪' : '✕';
+            glyph.color = this._musicOn ? ScMobileTheme.WHITE : ScMobileTheme.MUTED;
+            return;
+        }
 
         const buttonNode = this.buttonMusicSwith.node;
         const overlaySprite = buttonNode.getChildByName('SketchIconOverlay')?.getComponent(Sprite) ?? null;
@@ -218,8 +288,8 @@ export class UIManager extends Component {
         if (!this.labelScore) return;
         this.labelScore.string = multiplier > 1 ? `${shown}  x${rate}` : shown;
         this.labelScore.color = multiplier > 1
-            ? new Color(176, 98, 18, 255)
-            : SKETCH_INK;
+            ? ScMobileTheme.GOLD
+            : ScMobileTheme.WHITE;
         if (gain > 0) this._popScore(gain);
     }
 
@@ -233,7 +303,7 @@ export class UIManager extends Component {
         // Was a hardcoded Chinese template, so English players saw 剩餘: N.
         label.string = I18n.t('game_coins_left', { count });
         const lastTwo = count > 0 && count <= 2;
-        label.color = lastTwo ? new Color(196, 56, 48, 255) : SKETCH_INK;
+        label.color = lastTwo ? ScMobileTheme.GOLD : ScMobileTheme.WHITE;
         label.fontSize = lastTwo ? 24 : 21;
     }
 

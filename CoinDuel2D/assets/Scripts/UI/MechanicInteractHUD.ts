@@ -1,7 +1,7 @@
 import {
     _decorator, Color, Component, Graphics, Label, Node, UIOpacity, UITransform, Widget,
 } from 'cc';
-import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_YELLOW } from './SketchDraw';
+import { ScMobileTheme } from './ScMobileTheme';
 import { HudSafeArea } from './HudSafeArea';
 import { Haptics } from './Haptics';
 import { UITweens } from './UITweens';
@@ -134,13 +134,15 @@ export class MechanicInteractHUD extends Component {
         this._shotsLbl.string = `SHOTS ${left}/${this._shotsBudget}`;
         const g = this._shotsPill.getComponent(Graphics);
         if (g) {
-            g.clear();
-            SketchDraw.box(g, -52, -23, 104, 46, left <= 1 ? new Color(240, 150, 140, 255) : SKETCH_PAPER, 934, {
-                paperBase: left > 1,
-                scribbleDensity: 8,
-                inkWidth: 2.4,
-                wobble: 2.0,
-            });
+            ScMobileTheme.drawCard(
+                g,
+                104,
+                46,
+                16,
+                left <= 1 ? ScMobileTheme.RED : ScMobileTheme.NAVY_CARD,
+                left <= 1 ? ScMobileTheme.WHITE : ScMobileTheme.BLUE_GLOW,
+                1.8,
+            );
         }
         if (this._shotsUsed > 0) UITweens.punch(this._shotsPill, 1.08, 0.12);
     }
@@ -243,15 +245,10 @@ export class MechanicInteractHUD extends Component {
         cwgt.right = 18 + inset.right;
         cwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         cwgt.updateAlignment();
-        cam.angle = -1.8;
+        cam.angle = 0;
         const cg = cam.addComponent(Graphics);
-        SketchDraw.box(cg, -cw / 2, -ch / 2, cw, ch, SKETCH_BLUE, 931, {
-            paperBase: false,
-            scribbleDensity: 8,
-            inkWidth: 2.4,
-            wobble: 2.0,
-        });
-        this._camLbl = this._makeLabel(cam, 0, 0, cw - 8, 15, SKETCH_INK);
+        ScMobileTheme.drawCard(cg, cw, ch, 16, ScMobileTheme.NAVY_CARD, ScMobileTheme.BLUE, 1.8);
+        this._camLbl = this._makeLabel(cam, 0, 0, cw - 8, 14, ScMobileTheme.WHITE);
         cam.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             Haptics.tap();
@@ -286,10 +283,10 @@ export class MechanicInteractHUD extends Component {
         scwgt.right = 18 + inset.right;
         scwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         scwgt.updateAlignment();
-        scan.angle = 1.4;
+        scan.angle = 0;
         scan.addComponent(Graphics);
         this._scanWidget = scwgt;
-        this._scanLbl = this._makeLabel(scan, 0, 0, sw - 8, 14, SKETCH_INK);
+        this._scanLbl = this._makeLabel(scan, 0, 0, sw - 8, 14, ScMobileTheme.WHITE);
         scan.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             this._scannerOn = !this._scannerOn;
@@ -324,15 +321,10 @@ export class MechanicInteractHUD extends Component {
         bwgt.right = 18 + cw + 12 + inset.right;
         bwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         bwgt.updateAlignment();
-        boost.angle = 1.6;
+        boost.angle = 0;
         const bg = boost.addComponent(Graphics);
-        SketchDraw.box(bg, -bw / 2, -bh / 2, bw, bh, SKETCH_YELLOW, 932, {
-            paperBase: false,
-            scribbleDensity: 8,
-            inkWidth: 2.4,
-            wobble: 2.0,
-        });
-        this._boostLbl = this._makeLabel(boost, 0, 0, bw - 8, 15, SKETCH_INK);
+        ScMobileTheme.drawCard(bg, bw, bh, 16, ScMobileTheme.NAVY_CARD, ScMobileTheme.EMERALD, 1.8);
+        this._boostLbl = this._makeLabel(boost, 0, 0, bw - 8, 14, ScMobileTheme.WHITE);
         boost.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             if (this._boostActive) return;
@@ -361,23 +353,23 @@ export class MechanicInteractHUD extends Component {
         }, this);
         this._boostBtn = boost;
 
-        // 3. Shot budget pill (left of BOOST); hidden when the board has no budget.
+        // 3. Shot budget pill stacked cleanly above BOOST (prevents overlap with bottom-center Skip in portrait)
         const shots = new Node('ShotBudgetPill');
         shots.layer = this.node.layer;
         this.node.addChild(shots);
-        shots.addComponent(UITransform).setContentSize(104, 46);
+        shots.addComponent(UITransform).setContentSize(114, 40);
         const swgt = shots.addComponent(Widget);
         swgt.isAlignBottom = true;
         swgt.isAbsoluteBottom = true;
-        swgt.bottom = 18 + inset.bottom;
+        swgt.bottom = 18 + bh + 10 + inset.bottom;
         swgt.isAlignRight = true;
         swgt.isAbsoluteRight = true;
-        swgt.right = 18 + cw + 12 + bw + 12 + inset.right;
+        swgt.right = 18 + cw + 12 + inset.right;
         swgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         swgt.updateAlignment();
-        shots.angle = -1.2;
+        shots.angle = 0;
         shots.addComponent(Graphics);
-        this._shotsLbl = this._makeLabel(shots, 0, 0, 96, 15, SKETCH_INK);
+        this._shotsLbl = this._makeLabel(shots, 0, 0, 96, 14, ScMobileTheme.WHITE);
         shots.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             this.showInspector(
@@ -408,16 +400,11 @@ export class MechanicInteractHUD extends Component {
         wgt.left = 78 + inset.left; // sits right next to bottom-left "?" button
         wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         wgt.updateAlignment();
-        card.angle = -0.9;
+        card.angle = 0;
         const g = card.addComponent(Graphics);
-        SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_PAPER, 933, {
-            paperBase: true,
-            scribbleDensity: 15,
-            inkWidth: 2.4,
-            wobble: 2.0,
-        });
-        this._inspectTitle = this._makeLabel(card, 0, 14, w - 18, 14, SKETCH_INK);
-        this._inspectDesc = this._makeLabel(card, 0, -10, w - 18, 12, new Color(68, 58, 50, 240));
+        ScMobileTheme.drawCard(g, w, h, 16, ScMobileTheme.NAVY_DEEP, ScMobileTheme.BLUE, 1.8, ScMobileTheme.EMERALD);
+        this._inspectTitle = this._makeLabel(card, 0, 14, w - 18, 14, ScMobileTheme.EMERALD);
+        this._inspectDesc = this._makeLabel(card, 0, -10, w - 18, 12, ScMobileTheme.WHITE);
         this._inspectDesc.enableWrapText = true;
         this._inspectDesc.overflow = Label.Overflow.SHRINK;
         card.active = false;
@@ -434,14 +421,17 @@ export class MechanicInteractHUD extends Component {
             this._scanLbl.string = on ? 'SCAN: ON' : 'SCAN';
             const sg = this._scanBtn.getComponent(Graphics);
             if (sg) {
-                sg.clear();
-                SketchDraw.box(sg, -47, -20, 94, 40, on ? SKETCH_GREEN : SKETCH_PAPER, 935, {
-                    paperBase: !on,
-                    scribbleDensity: 8,
-                    inkWidth: 2.2,
-                    wobble: 1.8,
-                });
+                ScMobileTheme.drawCard(
+                    sg,
+                    94,
+                    40,
+                    14,
+                    on ? ScMobileTheme.EMERALD : ScMobileTheme.NAVY_CARD,
+                    on ? ScMobileTheme.WHITE : ScMobileTheme.BLUE,
+                    1.8,
+                );
             }
+            this._scanLbl.color = on ? ScMobileTheme.INK : ScMobileTheme.WHITE;
         }
         if (this._boostLbl?.isValid && this._boostBtn?.isValid) {
             const ready = this._boostMeter >= this._boostNeed;
@@ -451,17 +441,20 @@ export class MechanicInteractHUD extends Component {
                     ? 'BOOST +35%'
                     : `BOOST ${this._boostMeter}/${this._boostNeed}`;
             const op = this._boostBtn.getComponent(UIOpacity) ?? this._boostBtn.addComponent(UIOpacity);
-            op.opacity = this._boostActive || ready ? 255 : 150;
+            op.opacity = this._boostActive || ready ? 255 : 165;
             const g = this._boostBtn.getComponent(Graphics);
             if (g) {
-                g.clear();
-                SketchDraw.box(g, -57, -23, 114, 46, this._boostActive ? SKETCH_GREEN : ready ? SKETCH_YELLOW : SKETCH_PAPER, 932, {
-                    paperBase: !this._boostActive && !ready,
-                    scribbleDensity: 8,
-                    inkWidth: 2.4,
-                    wobble: 2.0,
-                });
+                ScMobileTheme.drawCard(
+                    g,
+                    114,
+                    46,
+                    16,
+                    this._boostActive ? ScMobileTheme.EMERALD : ready ? ScMobileTheme.BLUE : ScMobileTheme.NAVY_CARD,
+                    this._boostActive ? ScMobileTheme.WHITE : ready ? ScMobileTheme.EMERALD : ScMobileTheme.BLUE,
+                    1.8,
+                );
             }
+            this._boostLbl.color = this._boostActive ? ScMobileTheme.INK : ScMobileTheme.WHITE;
         }
     }
 
@@ -472,11 +465,13 @@ export class MechanicInteractHUD extends Component {
         n.setPosition(x, y, 0);
         n.addComponent(UITransform).setContentSize(w, size + 10);
         const lbl = n.addComponent(Label);
+        lbl.useSystemFont = true;
+        lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, sans-serif';
+        lbl.isBold = true;
         lbl.fontSize = size;
         lbl.lineHeight = size + 4;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        SketchDraw.styleLabel(lbl, true);
         lbl.color = color;
         return lbl;
     }

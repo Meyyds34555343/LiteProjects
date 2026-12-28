@@ -16,6 +16,8 @@ import { Haptics } from '../UI/Haptics';
 import { StageExamplePlayer } from '../UI/StageExamplePlayer';
 import { JuiceKit } from '../UI/JuiceKit';
 import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
+import { ScLevelsShellUI } from '../UI/ScLevelsShellUI';
+import { MainScene } from './MainScene';
 const { ccclass, property } = _decorator;
 
 /**
@@ -63,6 +65,7 @@ export class LevelsScene extends Component {
     private _guideBtn: Node | null = null;
     private _guideModal: Node | null = null;
     private _starBanner: Node | null = null;
+    private _scLevelsShell: ScLevelsShellUI | null = null;
 
     private _loadLevelAndGo(levelFile: string, index: number): void {
         if (this._loadingStage || UITweens.isNavigating) return;
@@ -116,14 +119,27 @@ export class LevelsScene extends Component {
     start(): void {
         JuiceKit.hideProfilerStats();
         const host = this._uiRoot();
-        if (host) {
-            const bg = host.getChildByName('Background');
-            SketchDraw.attachPaperBackdrop(host, bg ? bg.getSiblingIndex() + 1 : 1);
-        }
-        SketchDraw.sketchifyNode(this.backButton?.node, SKETCH_RED, 211, { tilt: -3.0, keepSprite: true, scribbleDensity: 7 });
+        this._scLevelsShell = this.getComponent(ScLevelsShellUI) ?? this.addComponent(ScLevelsShellUI);
+        this._scLevelsShell.init(host, {
+            onBackHome: () => {
+                if (UITweens.isNavigating) return;
+                UITweens.coinWipe(this.node, () => director.loadScene('main'));
+            },
+            onOpenGuide: () => this._toggleGuideModal(),
+            onSelectStage: (index: number) => {
+                const file = this._levelFiles[index];
+                if (file) this._loadLevelAndGo(file, index);
+            },
+            onReplayStage: (stageId: number, index: number) => this._openStageExample(stageId, index),
+            isLadderUnlocked: () => MainScene.isLadderUnlocked(),
+            onGoLadder: () => {
+                if (UITweens.isNavigating) return;
+                GameScene.mode = GameMode.Ladder;
+                LevelManager.clear();
+                UITweens.coinWipe(this.node, () => director.loadScene('game'));
+            },
+        });
         this.loadLevels();
-        this._buildStarMilestoneBanner();
-        this._buildGuideButton();
         SoundManager.instance?.stopBGM();
     }
 
@@ -585,6 +601,7 @@ export class LevelsScene extends Component {
         }
 
         this._built = true;
+        this._scLevelsShell?.setStageCount(total);
     }
 
     /** Returning from GameScene: refresh locks + stars immediately. */
@@ -592,6 +609,7 @@ export class LevelsScene extends Component {
         if (this._built) {
             CampaignProgress.applyToLevelManager();
             this._refreshLevelStates();
+            this._scLevelsShell?.refresh();
         }
     }
 }

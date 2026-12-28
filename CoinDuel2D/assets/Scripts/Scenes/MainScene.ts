@@ -19,6 +19,7 @@ import { SketchDraw, SKETCH_BLUE, SKETCH_BROWN, SKETCH_GREEN, SKETCH_INK, SKETCH
 import { Color, Vec3 } from 'cc';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
 import { LADDER_UNLOCK_STAGE } from '../Campaign/CampaignConfig';
+import { BankingShellUI } from '../UI/BankingShellUI';
 const { ccclass, property } = _decorator;
 
 @ccclass('MainScene')
@@ -40,6 +41,7 @@ export class MainScene extends Component {
     /** Meme dictionary host, created on demand. */
     private _codexHost: MemeCodexHost | null = null;
     private _codexButton: CodexMenuButton | null = null;
+    private _bankingShell: BankingShellUI | null = null;
 
     onLoad() {
         ScreenFit.install();
@@ -95,45 +97,10 @@ export class MainScene extends Component {
         if (JuiceKit.isRelease) JuiceKit.stripDebugOverlays(director.getScene());
 
         if (this.btnLevels?.node) {
-            this.btnLevels.node.on(Button.EventType.CLICK, () => {
-                if (UITweens.isNavigating) return;
-                UITweens.squashStretch(this.btnLevels!.node);
-                GameScene.mode = GameMode.Level;
-                // Explicit ?mod= share: play the Scratch pack immediately from CoinDuel main.
-                try {
-                    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : null;
-                    const hasMod = !!(q && (q.get('mod') || q.get('modUrl')));
-                    if (hasMod) {
-                        const raw = localStorage.getItem('CoinDuel:activeMod');
-                        if (raw) {
-                            const mod = JSON.parse(raw);
-                            if (mod?.level && Array.isArray(mod.level.coins)) {
-                                LevelManager.setScratchLevel(mod.level);
-                                UITweens.coinWipe(this.node, () => director.loadScene('game'));
-                                return;
-                            }
-                        }
-                    }
-                } catch { /* fall through to levels */ }
-                UITweens.coinWipe(this.node, () => director.loadScene('levels'));
-            }, this);
+            this.btnLevels.node.on(Button.EventType.CLICK, () => this._launchLevelMode(), this);
         }
         if (this.btnLadder?.node) {
-            this.btnLadder.node.on(Button.EventType.CLICK, () => {
-                if (UITweens.isNavigating) return;
-                // Ladder unlocks after Level Mode Stage 6 so players arrive knowing every rule it uses.
-                if (!MainScene.isLadderUnlocked()) {
-                    UITweens.shakeX(this.btnLadder!.node, 10, 0.3);
-                    UITweens.sfx('thud');
-                    Haptics.tap();
-                    this._showLockedToast(I18n.t('ladder_locked_toast', { n: LADDER_UNLOCK_STAGE }));
-                    return;
-                }
-                UITweens.squashStretch(this.btnLadder!.node);
-                GameScene.mode = GameMode.Ladder;
-                LevelManager.clear();
-                UITweens.coinWipe(this.node, () => director.loadScene('game'));
-            }, this);
+            this.btnLadder.node.on(Button.EventType.CLICK, () => this._launchLadderMode(), this);
         }
         if (this.btnPVP?.node) {
             this.btnPVP.node.on(Button.EventType.CLICK, () => {
@@ -142,6 +109,20 @@ export class MainScene extends Component {
                 UITweens.coinWipe(this.node, () => director.loadScene('pvp'));
             }, this);
         }
+
+        // Attach SC Mobile × Moonshot Banking UI Shell (Welcome -> Core Intro -> Starter Picker -> Vault & 5-Tab Nav)
+        this._bankingShell = this.getComponent(BankingShellUI) ?? this.addComponent(BankingShellUI);
+        this._bankingShell.init(canvas, {
+            isLadderUnlocked: () => MainScene.isLadderUnlocked(),
+            onPlayLevel: () => this._launchLevelMode(),
+            onPlayLadder: () => this._launchLadderMode(),
+            onOpenCodex: () => {
+                this._codexHost?.open();
+                // Ensure the Codex dictionary renders cleanly above the BankingShellRoot.
+                const codexOverlay = canvas.children.find((c) => c.name.indexOf('Codex') >= 0 && c.name !== 'ButtonCodex');
+                if (codexOverlay?.isValid) codexOverlay.setSiblingIndex(canvas.children.length - 1);
+            },
+        });
         if (SoundManager.instance == null) {
             let sm = instantiate(this.soundManagerPrefab);
             director.getScene()?.addChild(sm);
@@ -149,6 +130,45 @@ export class MainScene extends Component {
         if (SoundManager.instance != null) {
             SoundManager.instance.stopBGM();
         }
+    }
+
+    private _launchLevelMode(): void {
+        if (UITweens.isNavigating) return;
+        if (this.btnLevels?.node) UITweens.squashStretch(this.btnLevels.node);
+        GameScene.mode = GameMode.Level;
+        // Explicit ?mod= share: play the Scratch pack immediately from CoinDuel main.
+        try {
+            const q = typeof location !== 'undefined' ? new URLSearchParams(location.search || '') : null;
+            const hasMod = !!(q && (q.get('mod') || q.get('modUrl')));
+            if (hasMod) {
+                const raw = localStorage.getItem('CoinDuel:activeMod');
+                if (raw) {
+                    const mod = JSON.parse(raw);
+                    if (mod?.level && Array.isArray(mod.level.coins)) {
+                        LevelManager.setScratchLevel(mod.level);
+                        UITweens.coinWipe(this.node, () => director.loadScene('game'));
+                        return;
+                    }
+                }
+            }
+        } catch { /* fall through to levels */ }
+        UITweens.coinWipe(this.node, () => director.loadScene('levels'));
+    }
+
+    private _launchLadderMode(): void {
+        if (UITweens.isNavigating) return;
+        // Ladder unlocks after Level Mode Stage 6 so players arrive knowing every rule it uses.
+        if (!MainScene.isLadderUnlocked()) {
+            if (this.btnLadder?.node) UITweens.shakeX(this.btnLadder.node, 10, 0.3);
+            UITweens.sfx('thud');
+            Haptics.tap();
+            this._showLockedToast(I18n.t('ladder_locked_toast', { n: LADDER_UNLOCK_STAGE }));
+            return;
+        }
+        if (this.btnLadder?.node) UITweens.squashStretch(this.btnLadder.node);
+        GameScene.mode = GameMode.Ladder;
+        LevelManager.clear();
+        UITweens.coinWipe(this.node, () => director.loadScene('game'));
     }
 
     /** True once Level Mode stage LADDER_UNLOCK_STAGE is cleared (or `?unlockLadder=1` / `?ladderStreak=N` for testing). */
@@ -340,6 +360,10 @@ export class MainScene extends Component {
     private _onBack = (): boolean => {
         if (this._codexHost?.isOpen) {
             this._codexHost.close();
+            return true;
+        }
+        if (this._bankingShell?.isVaultOpen) {
+            this._bankingShell.closeVaultToHome();
             return true;
         }
         return false;

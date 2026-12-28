@@ -63,6 +63,8 @@ export class MemeChainLink extends Component {
     private _aimPreview: { shooter: Node; x: number; y: number } | null = null;
     private _boostMult = 1.0;
     private _chainComboStreak = 0;
+    /** Snapshot of linked coins at the exact moment of impact, before knockback pushes them apart. */
+    private _impactCapture: { anchor: Node; coins: Node[] } | null = null;
 
     public static get instance(): MemeChainLink | null {
         return MemeChainLink._instance?.isValid ? MemeChainLink._instance : null;
@@ -201,6 +203,7 @@ export class MemeChainLink extends Component {
         this._cascadeToken++;
         this._isCascading = false;
         this._chainComboStreak = 0;
+        this._impactCapture = null;
         this.unscheduleAllCallbacks();
         this._activeBeams.length = 0;
         this._rings.length = 0;
@@ -208,21 +211,70 @@ export class MemeChainLink extends Component {
         this._beamGfx?.clear();
     }
 
+    /** Clear any previous shot's impact capture when a new shot is launched. */
+    public clearImpactCapture(): void {
+        this._impactCapture = null;
+    }
+
+    /**
+     * Capture the chain cluster around `anchor` at the exact moment of impact (before physics
+     * knockback pushes `anchor` away from the coins that were showing "CHAIN ×N!").
+     */
+    public captureImpactChain(anchor: Node | null | undefined, eatenShotCoin?: Node | null): void {
+        this._impactCapture = null;
+        if (!this._gl?.isValid || !anchor?.isValid || !anchor.active) return;
+        const { list, nodeById, anchorId } = this._collectLinkables(anchor, eatenShotCoin);
+        if (anchorId < 0 || list.length < 2) return;
+        const steps = findLinkChain(list, anchorId);
+        if (steps.length === 0) return;
+
+        const coins: Node[] = [anchor];
+        const seen = new Set<Node>([anchor]);
+        for (const st of steps) {
+            const n = nodeById.get(st.toId);
+            if (n?.isValid && n.active && !seen.has(n)) {
+                seen.add(n);
+                coins.push(n);
+            }
+        }
+        if (coins.length >= 2) {
+            this._impactCapture = { anchor, coins };
+        }
+    }
+
+    /** Return still-valid coins from `_impactCapture` matching `anchor` (excluding `eatenShotCoin`). */
+    private _getValidImpactCapture(anchor: Node, eatenShotCoin?: Node | null): Node[] {
+        const cap = this._impactCapture;
+        if (!cap || cap.anchor !== anchor) return [];
+        const out: Node[] = [];
+        for (const n of cap.coins) {
+            if (!n?.isValid || !n.active || n === eatenShotCoin) continue;
+            const ctrl = n.getComponent(CoinController);
+            if (!ctrl || ctrl.isKnockingOut) continue;
+            out.push(n);
+        }
+        return out.length >= 2 ? out : [];
+    }
+
     /**
      * Post-hit check: excluding the already-eaten `eatenShotCoin`, does `anchor` (the struck coin)
-     * have any matching coins inside its search shape (`circle` / `rect` / `cross` / `diamond`)?
+     * have any matching coins inside its search shape (`circle` / `rect` / `cross` / `diamond`),
+     * either at its settled position OR captured at the exact moment of impact before knockback?
      */
     public hasChain(anchor: Node | null | undefined, eatenShotCoin?: Node | null): boolean {
         if (!this._gl?.isValid || !anchor?.isValid || !anchor.active) return false;
         const { list, anchorId } = this._collectLinkables(anchor, eatenShotCoin);
-        if (anchorId < 0 || list.length < 2) return false;
-        return findLinkChain(list, anchorId).length > 0;
+        if (anchorId >= 0 && list.length >= 2 && findLinkChain(list, anchorId).length > 0) {
+            return true;
+        }
+        return this._getValidImpactCapture(anchor, eatenShotCoin).length >= 2;
     }
 
     /**
      * Post-hit shape-based shatter:
      *  1. First eats `eatenShotCoin` (the fired coin).
-     *  2. Checks `anchor` (the struck coin) using its search shape to gather ALL reachable matching coins.
+     *  2. Checks `anchor` (the struck coin) at its settled position AND compares with the
+     *     pre-knockback impact capture, using whichever chain clears more coins!
      *  3. Shatters `anchor` + every matched coin TOGETHER on the exact same frame!
      */
     public resolveFromAnchor(
@@ -232,19 +284,35 @@ export class MemeChainLink extends Component {
     ): void {
         const gl = this._gl;
         if (!gl?.isValid || !gl.coinGroup?.isValid || !anchor?.isValid || !anchor.active) {
+            this._impactCapture = null;
             cb.onComplete(0);
             return;
         }
 
         // Exclude the eaten shot coin from the post-hit shape search
         const { list, nodeById, anchorId } = this._collectLinkables(anchor, eatenShotCoin);
-        if (anchorId < 0 || list.length < 2) {
-            cb.onComplete(0);
-            return;
+        const liveSteps = (anchorId >= 0 && list.length >= 2) ? findLinkChain(list, anchorId) : [];
+        const liveCoins: Node[] = [];
+        if (liveSteps.length > 0) {
+            const seen = new Set<Node>([anchor]);
+            liveCoins.push(anchor);
+            for (const st of liveSteps) {
+                const n = nodeById.get(st.toId);
+                if (n?.isValid && n.active && !seen.has(n)) {
+                    seen.add(n);
+                    liveCoins.push(n);
+                }
+            }
         }
 
-        const steps = findLinkChain(list, anchorId);
-        if (steps.length === 0) {
+        const capturedCoins = this._getValidImpactCapture(anchor, eatenShotCoin);
+        this._impactCapture = null;
+
+        // Pick whichever chain is larger: post-settlement (rewards knocking into a bigger cluster)
+        // OR impact-moment capture (guarantees a promised CHAIN ×N! still fires even after knockback).
+        const useCaptured = capturedCoins.length > liveCoins.length;
+        const chainCoins = useCaptured ? capturedCoins : liveCoins;
+        if (chainCoins.length < 2) {
             cb.onComplete(0);
             return;
         }
@@ -262,26 +330,30 @@ export class MemeChainLink extends Component {
             eatenShotCoin.destroy();
         }
 
-        // 2. Gather `anchor` + EVERY matching coin reachable via search shapes
-        const chainCoins: Node[] = [anchor];
-        const seen = new Set<Node>([anchor]);
-        for (const st of steps) {
-            const n = nodeById.get(st.toId);
-            if (n?.isValid && n.active && !seen.has(n)) {
-                seen.add(n);
-                chainCoins.push(n);
-            }
-        }
         const total = chainCoins.length;
 
         // Crisp connecting flash lines (fade cleanly in 0.34s)
-        for (const st of steps) {
-            this._activeBeams.push({
-                x0: st.fromX, y0: st.fromY, x1: st.toX, y1: st.toY,
-                color: primaryCol,
-                ttl: 0.34,
-                maxTtl: 0.34,
-            });
+        if (!useCaptured) {
+            for (const st of liveSteps) {
+                this._activeBeams.push({
+                    x0: st.fromX, y0: st.fromY, x1: st.toX, y1: st.toY,
+                    color: primaryCol,
+                    ttl: 0.34,
+                    maxTtl: 0.34,
+                });
+            }
+        } else {
+            for (let i = 1; i < chainCoins.length; i++) {
+                const prev = chainCoins[i - 1];
+                const cur = chainCoins[i];
+                this._activeBeams.push({
+                    x0: prev.position.x, y0: prev.position.y,
+                    x1: cur.position.x, y1: cur.position.y,
+                    color: primaryCol,
+                    ttl: 0.34,
+                    maxTtl: 0.34,
+                });
+            }
         }
 
         // 3. Shatter ALL matched coins together on the exact same frame!
@@ -418,6 +490,10 @@ export class MemeChainLink extends Component {
             }
         }
 
+        if (gl.isAnimating) {
+            // Never let a stale aim preview linger across shots or AI turns.
+            this._aimPreview = null;
+        }
         if (MemeChainLink._visible && !this._isCascading && !gl.isAnimating) {
             this._drawShapesAndPreviews();
         } else {
@@ -507,8 +583,12 @@ export class MemeChainLink extends Component {
         let bestBadgeX = 0;
         let bestBadgeY = 0;
 
-        // 0. If aiming near a target coin, draw THAT coin's exact search shape (`circle`/`rect`/`cross`/`diamond`)!
-        if (ap && ap.shooter?.isValid) {
+        // 0. If aiming near a target coin, draw THAT coin's exact search shape (`circle`/`rect`/`cross`/`diamond`)
+        //    and show the badge strictly for what hitting THAT aimed coin will chain!
+        //    When aiming into open space (not near any target yet), keep showing the board's best ready chain.
+        const isAiming = !!(ap && ap.shooter?.isValid);
+        let aimedAtTarget = false;
+        if (isAiming && ap) {
             let nearest: LinkableCoin | null = null;
             let nearestDist = 96;
             for (const c of list) {
@@ -519,6 +599,7 @@ export class MemeChainLink extends Component {
                 }
             }
             if (nearest) {
+                aimedAtTarget = true;
                 this._drawSearchShapeOutline(g, nearest, pulse);
                 const aimSteps = findLinkChain(list, nearest.id);
                 if (aimSteps.length > 0) {
@@ -532,11 +613,17 @@ export class MemeChainLink extends Component {
         // 1. Marching connectors between all currently shape-linked matching coins
         const marchOffset = (this._pulseTime * 48) % 24;
         for (const a of list) {
-            const chainSteps = findLinkChain(list, a.id);
-            if (chainSteps.length > 0 && chainSteps.length + 1 > bestChainCount) {
-                bestChainCount = chainSteps.length + 1;
-                bestBadgeX = (a.x + chainSteps[0].toX) * 0.5;
-                bestBadgeY = (a.y + chainSteps[0].toY) * 0.5 + 30;
+            if (!aimedAtTarget) {
+                const chainSteps = findLinkChain(list, a.id);
+                // On Shot 1 when no shooter is locked yet, if EVERY coin on the board is inside this
+                // one cluster, whichever coin the player flicks gets eaten first (so max chain = N-1).
+                const rawCount = chainSteps.length > 0 ? chainSteps.length + 1 : 0;
+                const adjCount = (!eatenShooter && rawCount >= list.length) ? Math.max(0, rawCount - 1) : rawCount;
+                if (adjCount >= 2 && adjCount > bestChainCount) {
+                    bestChainCount = adjCount;
+                    bestBadgeX = (a.x + chainSteps[0].toX) * 0.5;
+                    bestBadgeY = (a.y + chainSteps[0].toY) * 0.5 + 30;
+                }
             }
             for (const b of list) {
                 if (!isCoinInLinkShape(a, b)) continue;

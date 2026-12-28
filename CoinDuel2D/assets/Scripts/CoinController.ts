@@ -2,6 +2,11 @@ import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType,
 import { GameLogic } from './GameLogic';
 import { SoundManager } from './SoundManager';
 import { LevelPovCamera } from './UI/LevelPovCamera';
+import { CoinMedallionFrame } from './UI/CoinMedallionFrame';
+import { DustVfxPlayer } from './UI/DustVfxPlayer';
+import { VaultProgress } from './Meta/VaultProgress';
+import { CARROM_PHYSICS, getMassMultiplierForColor } from './Physics/CarromPhysicsConfig';
+import { HeavyBehavior } from './Behaviors/HeavyBehavior';
 const { ccclass } = _decorator;
 
 /** memes.json 中单个硬币的外观配置 */
@@ -363,16 +368,19 @@ export class CoinController extends Component {
             return;
         }
 
-        // 禁止硬币自转（只平移不旋转），开启 CCD 防止高速发射漏判擦边碰撞
-        this._rigidBody.fixedRotation = true;
-        this._rigidBody.bullet = true;
+        // Enable angular velocity for realistic off-center hits & spin ("English") + CCD to prevent tunneling.
+        // Inner meme portrait counter-rotates in update() so only the outer gold medallion rim spins!
+        this._rigidBody.fixedRotation = false;
+        this._rigidBody.angularDamping = CARROM_PHYSICS.angularDamping;
+        this._rigidBody.bullet = CARROM_PHYSICS.enableBulletCCD;
 
-        // 设置物理属性：质量、摩擦力、高弹性（钢珠/台球式硬撞击手感）
+        // Metal medallion collider properties: crisp 0.88 coin-to-coin restitution & spin-inducing surface friction.
         const collider = this.node.getComponent(CircleCollider2D);
         if (collider) {
-            collider.friction = 0.12;
-            collider.restitution = 0.94;
-            collider.density = 2 / Math.PI * Math.pow(collider.radius, 2);
+            collider.friction = CARROM_PHYSICS.coinSurfaceFriction;
+            collider.restitution = CARROM_PHYSICS.coinRestitution;
+            const presetColor = (this.node as unknown as { __medallionColorIdx?: number }).__medallionColorIdx ?? 2;
+            this.applyMassTier(presetColor);
         }
 
         // 节点触摸事件（TOUCH_START/MOVE/END 在同一节点上，Touch 会 capture 后续事件到同一节点）
@@ -507,6 +515,54 @@ export class CoinController extends Component {
             g.fill();
             this._glossNode = gl;
         }
+
+        // 5. Scenario clean-rim manga gold medallion frame + preload 8 FPS anime dust VFX
+        DustVfxPlayer.preload();
+        const presetColor = (this.node as unknown as { __medallionColorIdx?: number }).__medallionColorIdx;
+        CoinMedallionFrame.attach(this.node, presetColor ?? VaultProgress.getEquippedColorIndex(), r);
+    }
+
+    /**
+     * Apply realistic mass/density tier by coin color/type (Heavy/Red=1.6x, Light/Blue=0.75x,
+     * Standard/Green=1.0x, Gold/Purple=1.25x). Composes cleanly with HeavyBehavior if attached.
+     */
+    public applyMassTier(colorIdx: number): void {
+        const collider = this.node?.isValid ? this.node.getComponent(CircleCollider2D) : null;
+        if (!collider) return;
+        const baseDensity = (2 / Math.PI) * Math.pow(Math.max(1, collider.radius), 2);
+        const tierMult = getMassMultiplierForColor(colorIdx);
+        const heavy = this.node.getComponent(HeavyBehavior);
+        const heavyScale = heavy ? Math.max(1, heavy.density) : 1;
+        collider.density = baseDensity * tierMult * heavyScale;
+        collider.restitution = CARROM_PHYSICS.coinRestitution;
+        collider.friction = CARROM_PHYSICS.coinSurfaceFriction;
+        collider.apply();
+    }
+
+    /** Rotate a world-space (wx, wy) offset into this coin's local space (compensating for angular spin). */
+    private _worldToLocalOffset(wx: number, wy: number): [number, number] {
+        const a = (-this.node.angle * Math.PI) / 180;
+        if (Math.abs(a) < 1e-4) return [wx, wy];
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        return [wx * c - wy * s, wx * s + wy * c];
+    }
+
+    /**
+     * Keep inner meme portrait & world-aligned helpers upright while the outer gold medallion
+     * rim spins freely with the rigid body's angular velocity.
+     */
+    private _syncUprightVisuals(): void {
+        const invAngle = -this.node.angle;
+        const spr = this.node.getChildByName('Sprite');
+        if (spr?.isValid) spr.angle = invAngle;
+        const mark = this.node.getChildByName('ArchetypeMark');
+        if (mark?.isValid) mark.angle = invAngle;
+        if (this._shadowNode?.isValid) this._shadowNode.angle = invAngle;
+        const trail = this.node.getChildByName('CoinTrail');
+        if (trail?.isValid) trail.angle = invAngle;
+        const dragFx = this.node.getChildByName('DragDustVfx');
+        if (dragFx?.isValid) dragFx.angle = invAngle;
     }
 
     /** Smoothly lifts the coin face & side in 2.5D height while dragging/charging, and drops it back on release. */
@@ -519,37 +575,46 @@ export class CoinController extends Component {
         }
         // Total visual lift = drag lift + mud-exit hop (physics body never moves).
         const total = this._liftY + this._hop.h;
-        if (total === this._appliedLift) return;
+        const curAngle = this.node.angle;
+        if (total === this._appliedLift && Math.abs(curAngle - this._appliedAngle) < 0.05) return;
         this._appliedLift = total;
+        this._appliedAngle = curAngle;
 
         const ut = this.node.getComponent(UITransform);
         const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
         const depth = Math.max(5, Math.round(r * 0.22));
 
+        const [lx, ly] = this._worldToLocalOffset(0, total);
+        const [sx, sy] = this._worldToLocalOffset(0, total - depth);
+        const [shx, shy] = this._worldToLocalOffset(4 + total * 0.45, -depth - 4 - total * 0.65);
+
         const sprNode = this.node.getChildByName('Sprite');
-        if (sprNode) sprNode.setPosition(0, total, 0);
-        if (this._glossNode?.isValid) this._glossNode.setPosition(0, total, 0);
-        if (this._sideNode?.isValid) this._sideNode.setPosition(0, total - depth, 0);
+        if (sprNode) sprNode.setPosition(lx, ly, 0);
+        if (this._glossNode?.isValid) this._glossNode.setPosition(lx, ly, 0);
+        if (this._sideNode?.isValid) this._sideNode.setPosition(sx, sy, 0);
         const ring = this.node.getChildByName('ColorRing');
-        if (ring) ring.setPosition(0, total, 0);
+        if (ring) ring.setPosition(lx, ly, 0);
+        const med = this.node.getChildByName(CoinMedallionFrame.NODE_NAME);
+        if (med) med.setPosition(lx, ly, 0);
         const mark = this.node.getChildByName('ArchetypeMark');
-        if (mark) mark.setPosition(0, total, 0);
+        if (mark) mark.setPosition(lx, ly, 0);
         if (this._shadowNode?.isValid) {
-            // As the coin lifts, its ground shadow shifts slightly further and grows subtly.
-            this._shadowNode.setPosition(4 + total * 0.45, -depth - 4 - total * 0.65, 0);
+            // As the coin lifts, its ground shadow stays world-grounded even while the rim spins.
+            this._shadowNode.setPosition(shx, shy, 0);
             const sc = 1 + total * 0.015;
             this._shadowNode.setScale(sc, sc, 1);
         }
     }
 
-    /** Mud-exit hop state (tweened) and the last lift actually applied to the visuals. */
+    /** Mud-exit hop state (tweened) and the last lift/angle actually applied to the visuals. */
     private readonly _hop = { h: 0 };
     private _appliedLift = 0;
+    private _appliedAngle = 0;
 
     /** Coin face + rim + rings: everything that should squash together (never the physics node itself). */
     private _jellyNodes(): Node[] {
         const out: Node[] = [];
-        for (const name of ['Sprite', 'CoinGloss', 'CoinSide', 'ColorRing', 'ArchetypeMark']) {
+        for (const name of ['Sprite', 'CoinGloss', 'CoinSide', 'ColorRing', CoinMedallionFrame.NODE_NAME, 'ArchetypeMark']) {
             const n = this.node.getChildByName(name);
             if (n?.isValid) out.push(n);
         }
@@ -724,6 +789,26 @@ export class CoinController extends Component {
         }
         this._updateSpeedTrail();
         this._updateDragLift(dt);
+        this._syncUprightVisuals();
+        DustVfxPlayer.updateDragSwirl(
+            this.node,
+            this._isDragging,
+            Math.min(1, this._clampedDragVec.length() / 160),
+            dt,
+        );
+        if (this._rigidBody) {
+            const vx = this._rigidBody.linearVelocity.x;
+            const vy = this._rigidBody.linearVelocity.y;
+            const moving = !this._isDragging && !this.isKnockingOut && Math.hypot(vx, vy) >= 35;
+            CoinMedallionFrame.setStarActive(this.node, moving);
+            DustVfxPlayer.updateMoveTrail(
+                this.node,
+                vx,
+                vy,
+                !this._isDragging && !this.isKnockingOut,
+                dt,
+            );
+        }
 
         if (!this._indicatorActive && !this._targetableActive) return;
 
