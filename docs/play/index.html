@@ -7,6 +7,7 @@
         content="width=device-width,user-scalable=no,initial-scale=1,minimum-scale=1,maximum-scale=1,minimal-ui=true"/>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#0D1015">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="format-detection" content="telephone=no">
   <meta name="renderer" content="webkit"/>
@@ -21,7 +22,7 @@
   <style>
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      background: #111; overflow: hidden;
+      background: #0D1015; overflow: hidden;
       font-family: Segoe UI, Roboto, sans-serif;
     }
     #GameDiv, #Cocos3dGameContainer, #GameCanvas {
@@ -30,6 +31,15 @@
       display: block;
       min-width: 320px;
       min-height: 240px;
+    }
+    #fsBtn {
+      position: fixed; top: 8px; right: 10px; z-index: 9998;
+      display: none; align-items: center; gap: 5px;
+      padding: 6px 11px; border-radius: 999px;
+      border: 1px solid rgba(230, 168, 23, 0.55);
+      background: rgba(15, 15, 18, 0.85); color: #E6A817;
+      font: 700 12px/1 Segoe UI, Roboto, sans-serif;
+      cursor: pointer; backdrop-filter: blur(6px);
     }
     #bootOverlay {
       position: fixed; inset: 0; z-index: 9999;
@@ -57,31 +67,37 @@
     <div id="bootErr"></div>
   </div>
 
-  <!-- itch iframe: exact-fit often stays 0x0, so force a minimum size -->
-  <div id="GameDiv" cc_exact_fit_screen="false" style="width:100%;height:100%;min-width:320px;min-height:240px;">
+  <!-- Full-bleed edge-to-edge mobile & desktop viewport -->
+  <button id="fsBtn" type="button" aria-label="Fullscreen">⛶ Fullscreen</button>
+  <div id="GameDiv" cc_exact_fit_screen="true" style="width:100%;height:100%;min-width:320px;min-height:240px;">
     <div id="Cocos3dGameContainer" style="width:100%;height:100%;min-width:320px;min-height:240px;">
-      <canvas id="GameCanvas" width="1280" height="720" oncontextmenu="event.preventDefault()" tabindex="99"></canvas>
+      <canvas id="GameCanvas" oncontextmenu="event.preventDefault()" tabindex="99"></canvas>
     </div>
   </div>
 
   <script src="src/polyfills.bundle.js" charset="utf-8"></script>
   <script src="src/system.bundle.js" charset="utf-8"></script>
   <script>
-    // Cocos measures this canvas during game.init(). If styles have not been
-    // applied yet the element can measure 0x0, and init() then never settles —
-    // the classic "stuck on Engine init" inside an itch iframe.
+    // Mobile 1-tap Fullscreen button (hides Chrome's white address bar + locks landscape)
     (function () {
-      try {
-        var c = document.getElementById('GameCanvas');
-        var host = document.getElementById('GameDiv') || document.body;
-        var r = host.getBoundingClientRect();
-        var w = Math.max(r.width || 0, window.innerWidth || 0, 640) | 0;
-        var h = Math.max(r.height || 0, window.innerHeight || 0, 360) | 0;
-        c.setAttribute('width', w);
-        c.setAttribute('height', h);
-        c.style.width = w + 'px';
-        c.style.height = h + 'px';
-      } catch (_) {}
+      var btn = document.getElementById('fsBtn');
+      var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+      if (!btn || !isMobile || !document.documentElement.requestFullscreen) return;
+      function syncFs() {
+        var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        btn.style.display = isFs ? 'none' : 'inline-flex';
+      }
+      btn.addEventListener('click', function () {
+        var el = document.documentElement;
+        var p = el.requestFullscreen ? el.requestFullscreen() : (el.webkitRequestFullscreen && el.webkitRequestFullscreen());
+        Promise.resolve(p).then(function () {
+          try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape'); } catch (_) {}
+          setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 120);
+        }).catch(function () {});
+      });
+      document.addEventListener('fullscreenchange', syncFs);
+      document.addEventListener('webkitfullscreenchange', syncFs);
+      syncFs();
     })();
   </script>
   <script>
