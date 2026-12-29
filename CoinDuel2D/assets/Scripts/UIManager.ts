@@ -14,6 +14,7 @@ import { HudSafeArea } from './UI/HudSafeArea';
 import { Graphics, Widget } from 'cc';
 import { ScMobileTheme } from './UI/ScMobileTheme';
 import { SpringMotion, SpringMotionDriver } from './UI/SpringMotion';
+import { UITweens } from './UI/UITweens';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIManager')
@@ -100,15 +101,16 @@ export class UIManager extends Component {
             this.buttonMusicSwith.node.on(Button.EventType.CLICK, this._onMusicClick, this);
             this._setupVibrationButton();
         }
-        // Restyle top-right utility icons into subtle dark translucent circles with safe-area padding
+        // Landscape Right Side Panel: vertical stack of utility buttons (Quit, Audio, Haptics; ? sits below at top=216)
         const inset = HudSafeArea.insets();
-        this._styleCompactIconBtn(this.buttonBack?.node, '←', ScMobileTheme.RED, 14 + inset.right);
-        this._styleCompactIconBtn(this.buttonMusicSwith?.node, this._musicOn ? '♪' : '✕', ScMobileTheme.BLUE, 58 + inset.right);
+        this._styleCompactIconBtn(this.buttonBack?.node, '←', ScMobileTheme.RED, 16 + inset.right, 72 + inset.top);
+        this._styleCompactIconBtn(this.buttonMusicSwith?.node, this._musicOn ? '♪' : '✕', ScMobileTheme.BLUE, 16 + inset.right, 120 + inset.top);
         // Hide legacy blue top-left boxes (关卡 / 得分 / 余) and replace with a single centered slim translucent header
         if (this.uiLevelPanel?.isValid) this.uiLevelPanel.active = false;
         if (this.uiScorePanel?.isValid) this.uiScorePanel.active = false;
         if (this.labelCoinsLeft?.node?.isValid) this.labelCoinsLeft.node.active = false;
         this._buildUnifiedTopHeader();
+        this._buildComboBadge();
     }
 
     /** Single centered slim dark translucent header (Lv.N · 得分 X · 余 N) matching Ladder's slim bar. */
@@ -134,10 +136,10 @@ export class UIManager extends Component {
         wgt.updateAlignment();
 
         const g = hdr.addComponent(Graphics);
-        g.fillColor = new Color(12, 16, 24, 188);
+        g.fillColor = new Color(15, 15, 18, 217);
         g.roundRect(-w / 2, -h / 2, w, h, 21);
         g.fill();
-        g.strokeColor = new Color(255, 255, 255, 36);
+        g.strokeColor = new Color(255, 255, 255, 26);
         g.lineWidth = 1.0;
         g.roundRect(-w / 2, -h / 2, w, h, 21);
         g.stroke();
@@ -150,7 +152,7 @@ export class UIManager extends Component {
             n.addComponent(UITransform).setContentSize(lw, h - 6);
             const lbl = n.addComponent(Label);
             lbl.useSystemFont = true;
-            lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
+            lbl.fontFamily = 'Menlo, Consolas, monospace';
             lbl.isBold = true;
             lbl.fontSize = size;
             lbl.lineHeight = size + 4;
@@ -178,8 +180,8 @@ export class UIManager extends Component {
             this._hdrLevelLbl.string = `Lv.${this._shownLevel}`;
         }
         if (this._hdrScoreLbl?.isValid) {
-            const scoreWord = I18n.t('game_score') || '得分';
-            const cleanWord = scoreWord === 'game_score' ? '得分' : scoreWord;
+            const scoreWord = I18n.t('game_score');
+            const cleanWord = !scoreWord || scoreWord === 'game_score' ? 'Score' : scoreWord;
             const rate = Number.isInteger(this._shownMult) ? String(this._shownMult) : this._shownMult.toFixed(1);
             const val = Number.isInteger(this._shownScore) ? String(this._shownScore) : this._shownScore.toFixed(1);
             this._hdrScoreLbl.string = this._shownMult > 1 ? `${cleanWord} ${val} ×${rate}` : `${cleanWord} ${val}`;
@@ -187,10 +189,146 @@ export class UIManager extends Component {
         }
         if (this._hdrLeftLbl?.isValid) {
             const txt = I18n.t('game_coins_left', { count: this._shownCoinsLeft });
-            this._hdrLeftLbl.string = txt === 'game_coins_left' ? `余 ${this._shownCoinsLeft}` : txt;
+            this._hdrLeftLbl.string = !txt || txt === 'game_coins_left' ? `Left ${this._shownCoinsLeft}` : txt;
             const lastTwo = this._shownCoinsLeft > 0 && this._shownCoinsLeft <= 2;
             this._hdrLeftLbl.color = lastTwo ? ScMobileTheme.GOLD : new Color(196, 210, 232, 225);
         }
+        if (this._comboBadge?.isValid && this._comboLbl?.isValid) {
+            const active = this._shownMult > 1;
+            this._comboBadge.active = active;
+            if (active) {
+                const rate = Number.isInteger(this._shownMult) ? String(this._shownMult) : this._shownMult.toFixed(1);
+                this._comboLbl.string = `×${rate}\nCHAIN`;
+            }
+        }
+    }
+
+    private _comboBadge: Node | null = null;
+    private _comboLbl: Label | null = null;
+    private _chainBanner: Node | null = null;
+    private _chainBannerLbl: Label | null = null;
+
+    /** Flash a sleek dark-obsidian & gold HUD sign whenever a Chain Reaction triggers. */
+    public showChainReactionSign(count: number): void {
+        if (count < 2 || !this.node?.isValid) return;
+        if (!this._chainBanner?.isValid) {
+            const inset = HudSafeArea.insets();
+            const banner = new Node('ChainReactionSign');
+            banner.layer = this.node.layer;
+            this.node.addChild(banner);
+            const w = 236;
+            const h = 36;
+            banner.addComponent(UITransform).setContentSize(w, h);
+            const wgt = banner.addComponent(Widget);
+            wgt.isAlignTop = true;
+            wgt.isAbsoluteTop = true;
+            wgt.top = 62 + inset.top;
+            wgt.isAlignHorizontalCenter = true;
+            wgt.horizontalCenter = 0;
+            wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+            wgt.updateAlignment();
+
+            const g = banner.addComponent(Graphics);
+            g.fillColor = new Color(15, 15, 18, 235);
+            g.roundRect(-w / 2, -h / 2, w, h, 18);
+            g.fill();
+            g.strokeColor = new Color(230, 168, 23, 240);
+            g.lineWidth = 1.6;
+            g.roundRect(-w / 2, -h / 2, w, h, 18);
+            g.stroke();
+
+            const ln = new Node('Lbl');
+            ln.layer = banner.layer;
+            banner.addChild(ln);
+            ln.addComponent(UITransform).setContentSize(w - 16, h - 4);
+            const lbl = ln.addComponent(Label);
+            lbl.useSystemFont = true;
+            lbl.fontFamily = 'Menlo, Consolas, monospace';
+            lbl.isBold = true;
+            lbl.fontSize = 14;
+            lbl.lineHeight = 18;
+            lbl.color = new Color(255, 214, 72, 255);
+            lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            lbl.verticalAlign = Label.VerticalAlign.CENTER;
+            banner.addComponent(UIOpacity).opacity = 0;
+            this._chainBanner = banner;
+            this._chainBannerLbl = lbl;
+        }
+        const b = this._chainBanner;
+        const lbl = this._chainBannerLbl;
+        if (!b?.isValid || !lbl?.isValid) return;
+        lbl.string = count >= 4 ? `⚡ MEGA CHAIN ×${count}!` : `⚡ CHAIN REACTION ×${count}!`;
+        b.active = true;
+        const op = b.getComponent(UIOpacity) ?? b.addComponent(UIOpacity);
+        Tween.stopAllByTarget(b);
+        Tween.stopAllByTarget(op);
+        op.opacity = 255;
+        b.setScale(0.84, 0.84, 1);
+        tween(b)
+            .to(0.18, { scale: new Vec3(1.06, 1.06, 1) }, { easing: 'backOut' })
+            .to(0.12, { scale: new Vec3(1, 1, 1) })
+            .start();
+        tween(op)
+            .delay(1.15)
+            .to(0.32, { opacity: 0 })
+            .call(() => { if (b.isValid) b.active = false; })
+            .start();
+
+        // Also pulse the right-side combo badge
+        if (this._comboBadge?.isValid && this._comboLbl?.isValid) {
+            this._comboBadge.active = true;
+            this._comboLbl.string = `×${count}\nCHAIN`;
+            UITweens.punch(this._comboBadge, 1.18, 0.18);
+        }
+    }
+
+    /** Right-side live combo / chain multiplier readout (gold accent, tabular mono digits, hidden at x1). */
+    private _buildComboBadge(): void {
+        if (this._comboBadge?.isValid) return;
+        const inset = HudSafeArea.insets();
+        const badge = new Node('RightComboBadge');
+        badge.layer = this.node.layer;
+        this.node.addChild(badge);
+        const w = 68;
+        const h = 44;
+        badge.addComponent(UITransform).setContentSize(w, h);
+        const wgt = badge.addComponent(Widget);
+        wgt.isAlignTop = true;
+        wgt.isAbsoluteTop = true;
+        wgt.top = 268 + inset.top;
+        wgt.isAlignRight = true;
+        wgt.isAbsoluteRight = true;
+        wgt.right = 14 + inset.right;
+        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        wgt.updateAlignment();
+
+        const g = badge.addComponent(Graphics);
+        g.fillColor = new Color(15, 15, 18, 217);
+        g.roundRect(-w / 2, -h / 2, w, h, 12);
+        g.fill();
+        g.strokeColor = new Color(230, 168, 23, 185);
+        g.lineWidth = 1.2;
+        g.roundRect(-w / 2, -h / 2, w, h, 12);
+        g.stroke();
+
+        const ln = new Node('Lbl');
+        ln.layer = badge.layer;
+        badge.addChild(ln);
+        ln.addComponent(UITransform).setContentSize(w - 6, h - 4);
+        const lbl = ln.addComponent(Label);
+        lbl.useSystemFont = true;
+        lbl.fontFamily = 'Menlo, Consolas, monospace';
+        lbl.isBold = true;
+        lbl.fontSize = 13;
+        lbl.lineHeight = 16;
+        lbl.color = new Color(230, 168, 23, 255);
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        lbl.string = '×2\nCHAIN';
+
+        badge.active = false;
+        this._comboBadge = badge;
+        this._comboLbl = lbl;
     }
 
     /** Keep Level / Score / Left pills cleanly separated in 720px portrait width. */
@@ -225,8 +363,8 @@ export class UIManager extends Component {
         wgt.updateAlignment();
     }
 
-    /** Subtle 38x38 semi-transparent circular utility icon in the top-right corner. */
-    private _styleCompactIconBtn(node: Node | null | undefined, glyph: string, _border: Color, rightOffset: number): void {
+    /** Subtle 38x38 dark obsidian circular utility icon in the landscape right side panel. */
+    private _styleCompactIconBtn(node: Node | null | undefined, glyph: string, _border: Color, rightOffset: number, topOffset?: number): void {
         if (!node?.isValid) return;
         node.angle = 0;
         node.setScale(1, 1, 1);
@@ -237,7 +375,7 @@ export class UIManager extends Component {
         const wgt = node.getComponent(Widget) ?? node.addComponent(Widget);
         wgt.isAlignTop = true;
         wgt.isAbsoluteTop = true;
-        wgt.top = 16 + HudSafeArea.insets().top;
+        wgt.top = topOffset ?? (16 + HudSafeArea.insets().top);
         wgt.isAlignRight = true;
         wgt.isAbsoluteRight = true;
         wgt.right = rightOffset;
@@ -246,10 +384,10 @@ export class UIManager extends Component {
 
         const g = node.getComponent(Graphics) ?? node.addComponent(Graphics);
         g.clear();
-        g.fillColor = new Color(14, 18, 28, 108);
+        g.fillColor = new Color(15, 15, 18, 217);
         g.circle(0, 0, 19);
         g.fill();
-        g.strokeColor = new Color(255, 255, 255, 32);
+        g.strokeColor = new Color(255, 255, 255, 26);
         g.lineWidth = 1.0;
         g.circle(0, 0, 19);
         g.stroke();
@@ -303,19 +441,19 @@ export class UIManager extends Component {
         const vw = node.addComponent(Widget);
         vw.isAlignRight = true;
         vw.isAbsoluteRight = true;
-        vw.right = 102 + inset.right;
+        vw.right = 16 + inset.right;
         vw.isAlignTop = true;
         vw.isAbsoluteTop = true;
-        vw.top = 16 + inset.top;
+        vw.top = 168 + inset.top;
         vw.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         vw.updateAlignment();
 
         node.angle = 0;
         const g = node.addComponent(Graphics);
-        g.fillColor = new Color(14, 18, 28, 108);
+        g.fillColor = new Color(15, 15, 18, 217);
         g.circle(0, 0, w / 2);
         g.fill();
-        g.strokeColor = new Color(255, 255, 255, 32);
+        g.strokeColor = new Color(255, 255, 255, 26);
         g.lineWidth = 1.0;
         g.circle(0, 0, w / 2);
         g.stroke();

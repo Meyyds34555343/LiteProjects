@@ -118,6 +118,9 @@ export class LadderManager extends Component {
     private _currentSide: LadderSide = 'player';
     private _state: LadderState = 'ended';
     private _timeLeft = 0;
+    /** 1-minute Ladder match clock (whoever has the most points at 0:00 wins). */
+    public matchSeconds = 60;
+    private _matchTimeLeft = 60;
     private _turnToken = 0;
     private _started = false;
     /** 退出确认弹窗打开时暂停计时与 AI。 */
@@ -248,6 +251,7 @@ export class LadderManager extends Component {
             );
         }
         // _state starts as 'ended' (nothing to update before setup); _beginTurn ignores ended matches.
+        this._matchTimeLeft = Math.max(10, this.matchSeconds);
         this._state = 'resolving';
         this._beginTurn('player');
     }
@@ -297,6 +301,14 @@ export class LadderManager extends Component {
         if (this._state !== 'player' && this._state !== 'ai') return;
         this._state = 'resolving';
         this._showLegal(false);
+        this._refreshHud();
+    }
+
+    /** Award bonus points (e.g., +10 from shattering a Wooden Crate) to the active side in Ladder Mode. */
+    public addBonusPoints(pts: number, _pos?: Vec3): void {
+        if (this._state === 'ended' || this._demoStep > 0 || pts <= 0) return;
+        if (this._currentSide === 'player') this._playerScore += pts;
+        else this._aiScore += pts;
         this._refreshHud();
     }
 
@@ -524,11 +536,33 @@ export class LadderManager extends Component {
 
     update(deltaTime: number): void {
         if (this._demoStep > 0) return;
-        if (this._state !== 'player' && this._state !== 'ai') return;
+        if (this._state === 'ended' || this._finishing) return;
         if (!this._gl || this._paused || this._bgPaused) return;
+        // Both match clock and turn timer start only after the arena entry fade finishes.
+        if (UITweens.isRevealing) return;
 
         // Clamp huge resume/lag frames so returning from background never instantly times out.
         const dt = Math.min(deltaTime, 0.1);
+
+        // 1-minute match countdown: whoever has the most points when 0:00 hits wins!
+        this._matchTimeLeft = Math.max(0, this._matchTimeLeft - dt);
+        if (this._matchTimeLeft <= 0) {
+            this._shooter?.getComponent(CoinController)?.cancelDrag();
+            this._showLegal(false);
+            const at = this._shooter?.isValid ? this._shooter.position.clone() : new Vec3();
+            this._fxCaption(at, "TIME'S UP!", SCORE_GOLD, 34);
+            this._refreshHud();
+            const p = this._playerScore;
+            const a = this._aiScore;
+            this._finish(p > a ? 'win' : p < a ? 'lose' : 'draw');
+            return;
+        }
+
+        if (this._state !== 'player' && this._state !== 'ai') {
+            this._refreshHud();
+            return;
+        }
+
         this._timeLeft -= dt;
         this._selfBobTime += dt;
         this._updateSelfMarker();
@@ -1116,6 +1150,37 @@ export class LadderManager extends Component {
             gl.spawnSlideAt(p.x, p.y, fireW, fireH, angle, 36, 'fire');
             this._obstacles.push({ x: p.x, y: p.y, r: -fireH });
         }
+
+        // Destructible tileset obstacles in Ladder: Wooden Crate (2 HP), Ember Barrel (1 HP), Fragile Crystal (1 HP), Spinning Saw
+        const propR = 34;
+        if (Math.random() < 0.70) {
+            const p = this._freeSpot(placed(), propR + r * 1.4, maxX * 0.78, maxY * 0.72);
+            if (p) {
+                gl.spawnCrateAt(p.x, p.y, propR);
+                this._obstacles.push({ x: p.x, y: p.y, r: propR });
+            }
+        }
+        if (Math.random() < 0.50) {
+            const p = this._freeSpot(placed(), propR + r * 1.4, maxX * 0.78, maxY * 0.72);
+            if (p) {
+                gl.spawnEmberBarrelAt(p.x, p.y, propR);
+                this._obstacles.push({ x: p.x, y: p.y, r: propR });
+            }
+        }
+        if (Math.random() < 0.55) {
+            const p = this._freeSpot(placed(), propR + r * 1.4, maxX * 0.78, maxY * 0.72);
+            if (p) {
+                gl.spawnCrystalAt(p.x, p.y, 32);
+                this._obstacles.push({ x: p.x, y: p.y, r: 32 });
+            }
+        }
+        if (this._tierIndex >= 1 && Math.random() < 0.45) {
+            const p = this._freeSpot(placed(), propR + r * 1.4, maxX * 0.78, maxY * 0.72);
+            if (p) {
+                gl.spawnSawAt(p.x, p.y, propR);
+                this._obstacles.push({ x: p.x, y: p.y, r: propR });
+            }
+        }
     }
 
     // ── Thunder cloud (harder ranks): every 2 shots lightning zaps a telegraphed zone ──
@@ -1516,31 +1581,33 @@ export class LadderManager extends Component {
         btn.layer = uiCanvas.layer;
         uiCanvas.addChild(btn);
         btn.setSiblingIndex(siblingIndex);
-        const w = 148;
+        // Landscape Left Side Panel: Pass button sits cleanly below PULL/PUSH toggle
+        const w = 106;
         const h = 36;
         btn.addComponent(UITransform).setContentSize(w, h);
         const widget = btn.addComponent(Widget);
-        widget.isAlignBottom = true;
-        widget.isAbsoluteBottom = true;
-        widget.bottom = 26 + HudSafeArea.insets().bottom;
-        widget.isAlignHorizontalCenter = true;
-        widget.horizontalCenter = 0;
+        widget.isAlignTop = true;
+        widget.isAbsoluteTop = true;
+        widget.top = 118 + HudSafeArea.insets().top;
+        widget.isAlignLeft = true;
+        widget.isAbsoluteLeft = true;
+        widget.left = 14 + HudSafeArea.insets().left;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
         btn.addComponent(UIOpacity);
 
-        // Unified sleek dark translucent pill (consistent with bottom dock)
+        // Sleek dark obsidian pill matching left side panel
         btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        g.fillColor = new Color(14, 18, 28, 198);
+        g.fillColor = new Color(15, 15, 18, 217);
         g.roundRect(-w / 2, -h / 2, w, h, 18);
         g.fill();
-        g.strokeColor = new Color(255, 255, 255, 42);
+        g.strokeColor = new Color(255, 255, 255, 26);
         g.lineWidth = 1.0;
         g.roundRect(-w / 2, -h / 2, w, h, 18);
         g.stroke();
 
-        this._passLabel = this._makeLabel(btn, 0, 0, w - 16, 14, new Color(236, 242, 250, 240));
+        this._passLabel = this._makeLabel(btn, 0, 0, w - 12, 12, new Color(232, 234, 237, 240));
         btn.on(Node.EventType.TOUCH_END, () => {
             if (this._demoStep > 0) this.skipDemo();
             else this.passTurn();
@@ -1549,7 +1616,7 @@ export class LadderManager extends Component {
         this._refreshPassButton();
     }
 
-    /** Subtle semi-transparent "?" utility icon in top-left (no heavy colored box). */
+    /** Landscape Right Side Panel "?" utility icon (below Quit / Audio / Haptics). */
     private _buildDemoButton(uiCanvas: Node, siblingIndex: number): void {
         const btn = new Node('Ladder_DemoBtn');
         btn.layer = uiCanvas.layer;
@@ -1560,19 +1627,19 @@ export class LadderManager extends Component {
         const widget = btn.addComponent(Widget);
         widget.isAlignTop = true;
         widget.isAbsoluteTop = true;
-        widget.top = 18 + HudSafeArea.insets().top;
-        widget.isAlignLeft = true;
-        widget.isAbsoluteLeft = true;
-        widget.left = 14 + HudSafeArea.insets().left;
+        widget.top = 216 + HudSafeArea.insets().top;
+        widget.isAlignRight = true;
+        widget.isAbsoluteRight = true;
+        widget.right = 16 + HudSafeArea.insets().right;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
         btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        g.fillColor = new Color(14, 18, 28, 108);
+        g.fillColor = new Color(15, 15, 18, 217);
         g.circle(0, 0, s / 2);
         g.fill();
-        g.strokeColor = new Color(255, 255, 255, 32);
+        g.strokeColor = new Color(255, 255, 255, 26);
         g.lineWidth = 1.0;
         g.circle(0, 0, s / 2);
         g.stroke();
@@ -1613,7 +1680,7 @@ export class LadderManager extends Component {
         node.addComponent(UITransform).setContentSize(width, size + 8);
         const lbl = node.addComponent(Label);
         lbl.useSystemFont = true;
-        lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
+        lbl.fontFamily = 'Menlo, Consolas, monospace';
         lbl.fontSize = size;
         lbl.lineHeight = size + 4;
         lbl.isBold = true;
@@ -1666,13 +1733,16 @@ export class LadderManager extends Component {
             return;
         }
 
-        const time = Math.max(0, this._timeLeft);
-        const statusText = `${time.toFixed(1)}s`;
+        const matchSec = Math.ceil(Math.max(0, this._matchTimeLeft));
+        const mm = Math.floor(matchSec / 60);
+        const ss = String(matchSec % 60).padStart(2, '0');
+        const turnTime = Math.max(0, this._timeLeft);
+        const statusText = `${mm}:${ss} · ${turnTime.toFixed(1)}s`;
         if (statusText !== this._lastStatusText) {
             this._lastStatusText = statusText;
             this._statusLabel.string = statusText;
         }
-        const low = time <= 3;
+        const low = matchSec <= 10 || turnTime <= 3;
         if (low !== this._lastLowTime) {
             this._lastLowTime = low;
             this._statusLabel.color = low

@@ -1,6 +1,7 @@
 import {
-    _decorator, AudioClip, Color, Component, Graphics, Label, Node, resources, Tween, UITransform, Vec2, Vec3,
+    _decorator, AudioClip, Color, Component, director, Graphics, Label, Node, resources, Tween, UITransform, Vec2, Vec3,
 } from 'cc';
+import { UIManager } from '../UIManager';
 import { JuiceKit } from '../UI/JuiceKit';
 import type { GameLogic } from '../GameLogic';
 import { CoinController } from '../CoinController';
@@ -12,6 +13,7 @@ import { SketchDraw, SKETCH_INK, SKETCH_YELLOW } from '../UI/SketchDraw';
 import {
     ChainStep, findLinkChain, getMemeLinkProfile, isCoinInLinkShape, LinkableCoin, MemeLinkProfile,
 } from './MemeLinkConfig';
+import { VaultProgress } from '../Meta/VaultProgress';
 
 const { ccclass } = _decorator;
 
@@ -166,28 +168,36 @@ export class MemeChainLink extends Component {
         this.node.addChild(beamNode);
         this._beamGfx = beamNode.addComponent(Graphics);
 
-        // Clean minimalist Balatro-style floating multiplier text ("×2", "×3", "CLEAR") — no tan box clutter
+        // Sleek dark obsidian & gold pill sign ("⚡ CHAIN ×2", "⚡ FULL CLEAR") over linked clusters
         const badge = new Node('ChainReadyBadge');
         badge.layer = this.node.layer;
         this.node.addChild(badge);
-        badge.addComponent(UITransform).setContentSize(96, 28);
+        const bw = 122;
+        const bh = 26;
+        badge.addComponent(UITransform).setContentSize(bw, bh);
         badge.angle = 0;
+        const bg = badge.addComponent(Graphics);
+        bg.fillColor = new Color(15, 15, 18, 224);
+        bg.roundRect(-bw / 2, -bh / 2, bw, bh, 13);
+        bg.fill();
+        bg.strokeColor = new Color(230, 168, 23, 220);
+        bg.lineWidth = 1.4;
+        bg.roundRect(-bw / 2, -bh / 2, bw, bh, 13);
+        bg.stroke();
         const txtNode = new Node('Txt');
         txtNode.layer = badge.layer;
         badge.addChild(txtNode);
-        txtNode.addComponent(UITransform).setContentSize(96, 28);
+        txtNode.addComponent(UITransform).setContentSize(bw - 8, bh);
         const lbl = txtNode.addComponent(Label);
         lbl.useSystemFont = true;
-        lbl.fontFamily = 'Segoe UI, -apple-system, Roboto, Arial, sans-serif';
+        lbl.fontFamily = 'Menlo, Consolas, monospace';
         lbl.isBold = true;
-        lbl.fontSize = 18;
-        lbl.lineHeight = 24;
+        lbl.fontSize = 12;
+        lbl.lineHeight = 16;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        lbl.color = new Color(255, 224, 102, 255);
-        lbl.enableOutline = true;
-        lbl.outlineColor = new Color(10, 14, 22, 210);
-        lbl.outlineWidth = 2.5;
+        lbl.color = new Color(255, 214, 72, 255);
+        lbl.enableOutline = false;
         badge.active = false;
         this._readyBadge = badge;
         this._readyLabel = lbl;
@@ -385,10 +395,13 @@ export class MemeChainLink extends Component {
         if (this._readyBadge?.isValid) this._readyBadge.active = false;
 
         if (poppedCount > 0) {
-            // Signature Coin Strike "DUANG!" (original synthesized cartoon twang), pitched up on bigger chains.
+            // Signature Coin Strike "DUANG!" + sleek HUD Chain Reaction Sign
             MemeChainLink._playDuang(Math.min(1.35, 1 + Math.max(0, poppedCount - 2) * 0.06));
+            if (poppedCount >= 2) {
+                director.getScene()?.getComponentInChildren(UIManager)?.showChainReactionSign(poppedCount);
+            }
             if (gl.coinGroup?.isValid && anchor?.isValid) {
-                JuiceKit.caption(gl.coinGroup, new Vec3(anchor.position.x, anchor.position.y + 46, 0), 'DUANG!', new Color(255, 210, 60, 255), 46, true);
+                JuiceKit.caption(gl.coinGroup, new Vec3(anchor.position.x, anchor.position.y + 46, 0), `⚡ CHAIN ×${poppedCount}!`, new Color(255, 210, 60, 255), 38, true);
             }
             // Escalating pentatonic harmonic chime chord across consecutive CHAIN combos!
             const streakBoost = Math.pow(2, Math.min(6, this._chainComboStreak) / 12);
@@ -533,7 +546,7 @@ export class MemeChainLink extends Component {
             if (anchor && child === anchor) anchorId = id;
             nodeById.set(id, child);
             const baseProfile = meta.profile;
-            const bm = this._boostMult;
+            const bm = this._boostMult * VaultProgress.getChainRadiusMultiplier();
             const effectiveProfile = bm > 1.001
                 ? {
                     ...baseProfile,
@@ -696,11 +709,11 @@ export class MemeChainLink extends Component {
                 const s = 0.96 + pulse * 0.08;
                 this._readyBadge.setScale(s, s, 1);
                 this._readyLabel.string = bestChainCount >= list.length
-                    ? 'CLEAR'
-                    : `×${bestChainCount}`;
+                    ? '⚡ FULL CLEAR'
+                    : `⚡ CHAIN ×${bestChainCount}`;
                 this._readyLabel.color = bestChainCount >= list.length
                     ? new Color(255, 232, 120, 255)
-                    : new Color(255, 255, 255, 245);
+                    : new Color(255, 214, 72, 255);
             } else {
                 this._readyBadge.active = false;
             }

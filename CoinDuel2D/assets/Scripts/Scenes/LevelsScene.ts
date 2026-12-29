@@ -17,6 +17,7 @@ import { StageExamplePlayer } from '../UI/StageExamplePlayer';
 import { JuiceKit } from '../UI/JuiceKit';
 import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
 import { ScLevelsShellUI } from '../UI/ScLevelsShellUI';
+import { FintechTheme } from '../UI/FintechTheme';
 import { MainScene } from './MainScene';
 const { ccclass, property } = _decorator;
 
@@ -106,6 +107,8 @@ export class LevelsScene extends Component {
 
     onLoad(): void {
         ScreenFit.install();
+        // 250ms obsidian matte entry so menus never pop in or flash bright.
+        UITweens.matteEnter(this.node);
         AndroidBack.setHandler(this._onBack);
         if (this.backButton?.node) {
             this.backButton.node.on(Button.EventType.CLICK, () => {
@@ -164,79 +167,6 @@ export class LevelsScene extends Component {
         this._starBanner = null;
     }
 
-    /** 3-Star Milestone Reward Bar: gives players a clear progression hook across the 12-level grid. */
-    private _buildStarMilestoneBanner(): void {
-        const host = this._uiRoot();
-        if (!host?.isValid) return;
-        const stars = CampaignProgress.getTotalStars(12);
-        const maxStars = 36;
-        const milestones = [
-            { need: 6, reward: '6★: Silver Coin Rim' },
-            { need: 12, reward: '12★: Boost Starts 1/2 Charged!' },
-            { need: 24, reward: '24★: Master Chain Aura' },
-            { need: 36, reward: '36★: 3-Star Legend Crown!' },
-        ];
-        const next = milestones.find((m) => stars < m.need) ?? null;
-
-        const w = 390;
-        const h = 48;
-        const bar = new Node('StarMilestoneBanner');
-        bar.layer = host.layer;
-        host.addChild(bar);
-        bar.addComponent(UITransform).setContentSize(w, h);
-        const wgt = bar.addComponent(Widget);
-        wgt.isAlignTop = true;
-        wgt.isAbsoluteTop = true;
-        wgt.top = 18 + HudSafeArea.insets().top;
-        wgt.isAlignHorizontalCenter = true;
-        wgt.horizontalCenter = 0;
-        wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        wgt.updateAlignment();
-        bar.angle = -0.8;
-
-        const g = bar.addComponent(Graphics);
-        SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_PAPER, 219, {
-            paperBase: true,
-            scribbleDensity: 14,
-            inkWidth: 2.4,
-            wobble: 1.8,
-        });
-        // Progress bar track along bottom inside the pill
-        const px = -w / 2 + 16;
-        const py = -h / 2 + 7;
-        const pw = w - 32;
-        const ph = 9;
-        const frac = Math.min(1, stars / maxStars);
-        g.fillColor = new Color(224, 214, 194, 235);
-        g.roundRect(px, py, pw, ph, 4);
-        g.fill();
-        if (frac > 0) {
-            g.fillColor = SKETCH_YELLOW;
-            g.roundRect(px, py, Math.max(8, pw * frac), ph, 4);
-            g.fill();
-        }
-        g.strokeColor = SKETCH_INK;
-        g.lineWidth = 1.6;
-        g.roundRect(px, py, pw, ph, 4);
-        g.stroke();
-
-        const txtNode = new Node('MilestoneText');
-        txtNode.layer = bar.layer;
-        bar.addChild(txtNode);
-        txtNode.setPosition(0, 7, 0);
-        txtNode.addComponent(UITransform).setContentSize(w - 24, 24);
-        const lbl = txtNode.addComponent(Label);
-        lbl.fontSize = 15;
-        lbl.lineHeight = 20;
-        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-        lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        SketchDraw.styleLabel(lbl, true);
-        lbl.color = SKETCH_INK;
-        lbl.string = next
-            ? `★ ${stars}/${maxStars}  ·  Next ${next.reward}`
-            : `★ ${stars}/${maxStars}  ·  👑 ALL 3-STAR PERKS UNLOCKED!`;
-        this._starBanner = bar;
-    }
 
     /** Resolve the rendered UI Canvas in LevelsScene (never a 0×0 non-Canvas root). */
     private _uiRoot(): Node {
@@ -247,66 +177,22 @@ export class LevelsScene extends Component {
             ?? this.node;
     }
 
-    /** Crisp "?" button matching Ladder Mode so players can read Level Mode rules anytime. */
-    private _buildGuideButton(): void {
-        const host = this._uiRoot();
-        const btn = new Node('Levels_GuideBtn');
-        btn.layer = host.layer;
-        host.addChild(btn);
-        const s = 52;
-        btn.addComponent(UITransform).setContentSize(s, s);
-
-        const widget = btn.addComponent(Widget);
-        widget.isAlignTop = true;
-        widget.isAbsoluteTop = true;
-        widget.top = 18 + HudSafeArea.insets().top;
-        // Place opposite the Back button so they never collide.
-        const backOnLeft = (this.backButton?.node?.position.x ?? -1) < 0;
-        if (backOnLeft) {
-            widget.isAlignRight = true;
-            widget.isAbsoluteRight = true;
-            widget.right = 20 + HudSafeArea.insets().right;
-        } else {
-            widget.isAlignLeft = true;
-            widget.isAbsoluteLeft = true;
-            widget.left = 20 + HudSafeArea.insets().left;
-        }
-        widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        widget.updateAlignment();
-
-        btn.angle = -3.0;
-        const g = btn.addComponent(Graphics);
-        SketchDraw.box(g, -s / 2, -s / 2, s, s, SKETCH_YELLOW, 201, {
-            paperBase: false,
-            scribbleDensity: 7,
-            inkWidth: 2.4,
-            wobble: 2.2,
-        });
-
-        const lbl = this._makeGuideLabel(btn, 0, 0, s, 28, SKETCH_INK);
-        lbl.string = '?';
-
-        btn.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
-            e.propagationStopped = true;
-            Haptics.tap();
-            UITweens.punch(btn, 1.1, 0.12);
-            this._toggleGuideModal();
-        }, this);
-        this._guideBtn = btn;
-    }
 
     private _toggleGuideModal(): void {
         if (this._guideModal?.isValid) {
-            this._guideModal.active = !this._guideModal.active;
+            const card = this._guideModal.getChildByName('Card');
             if (this._guideModal.active) {
-                const parent = this._guideModal.parent;
-                if (parent) this._guideModal.setSiblingIndex(parent.children.length - 1);
-                const card = this._guideModal.getChildByName('Card');
-                if (card) UITweens.punch(card, 1.04, 0.14);
+                this._guideModal.active = false;
+                return;
             }
+            this._guideModal.active = true;
+            const parent = this._guideModal.parent;
+            if (parent) this._guideModal.setSiblingIndex(parent.children.length - 1);
+            if (card) UITweens.panelSwap(null, card);
             return;
         }
 
+        const T = FintechTheme;
         const host = this._uiRoot();
         const modal = new Node('Levels_GuideModal');
         modal.layer = host.layer;
@@ -320,98 +206,41 @@ export class LevelsScene extends Component {
         mw.top = mw.bottom = mw.left = mw.right = 0;
         mw.updateAlignment();
 
-        // Dark dim backdrop (tap outside card to close)
+        // Obsidian dim backdrop (tap outside card to close)
         const dim = modal.addComponent(Graphics);
-        dim.fillColor = new Color(6, 10, 16, 185);
-        dim.rect(-1200, -1200, 2400, 2400);
+        dim.fillColor = new Color(13, 16, 21, 200);
+        dim.rect(-2400, -2400, 4800, 4800);
         dim.fill();
         modal.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             modal.active = false;
         }, this);
 
-        // Clean flat matte-slate rules summary card
-        const w = 560;
-        const h = 396;
-        const card = new Node('Card');
-        card.layer = modal.layer;
-        modal.addChild(card);
-        card.addComponent(UITransform).setContentSize(w, h);
+        // Dark glass rules card (Meme Dictionary modal style)
+        const w = 600;
+        const h = 420;
+        const card = T.card(modal, 'Card', w, h, T.RAIL_W / 2, 0, { fill: T.CARD_GLASS, shadow: true, accent: T.GOLD_LINE });
         card.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
         }, this);
 
-        card.angle = -1.4;
-        const cg = card.addComponent(Graphics);
-        SketchDraw.box(cg, -w / 2, -h / 2, w, h, SKETCH_BLUE, 202, {
-            paperBase: true,
-            scribbleDensity: 15,
-            inkWidth: 3.0,
-            wobble: 3.2,
-        });
+        T.label(card, 'HOW TO PLAY', 12, T.GOLD, { bold: true, w: w - 56, h: 18, x: 0, y: h / 2 - 34, align: 'left' });
+        T.label(card, 'Level Mode rules', 24, T.TEXT, { bold: true, w: w - 56, h: 32, x: 0, y: h / 2 - 62, align: 'left' });
+        const rules = T.label(card,
+            '1.  1-COIN RELAY: pull back & release to hit ONLY 1 coin. The coin you hit becomes your next shooter.\n' +
+            '2.  NO 2-COIN FOULS: green ring = clean hit, red hitbox ring = 2+ coins (foul).\n' +
+            '3.  BANK SHOTS (×2 / ×3): bounce off a rail first for bonus score.\n' +
+            '4.  CHAIN STRIKE: each meme has a shape zone (circle / row / cross). Hit 1 coin to pop all matching coins inside.\n' +
+            '5.  TAP TO REWIND: missed or fouled? Tap anywhere to rewind.',
+            15, T.MUTED, { w: w - 56, h: 240, x: 0, y: -8, align: 'left', wrap: true, vTop: true });
+        rules.lineHeight = 23;
 
-        const title = this._makeGuideLabel(card, 0, h / 2 - 34, w - 40, 26, SKETCH_INK);
-        title.string = 'HOW TO PLAY · LEVEL MODE';
-
-        const rules = this._makeGuideLabel(card, 0, 8, w - 56, 17, SKETCH_INK);
-        rules.horizontalAlign = Label.HorizontalAlign.LEFT;
-        rules.enableWrapText = true;
-        rules.overflow = Label.Overflow.NONE;
-        rules.lineHeight = 28;
-        rules.node.getComponent(UITransform)?.setContentSize(w - 56, 240);
-        rules.string =
-            '1. 1-COIN RELAY: Pull back & release to hit ONLY 1 coin.\n' +
-            '    The coin you hit becomes your next shooter!\n' +
-            '2. NO 2-COIN FOULS: Green ring = clean hit.\n' +
-            '    Red hitbox ring = 2+ coins (FOUL!).\n' +
-            '3. BANK SHOTS (×2 / ×3): Bounce off a rail first for bonus score.\n' +
-            '4. CHAIN STRIKE: Each meme has a shape zone (circle/row/cross) — hit 1 coin to pop all matching coins inside together!\n' +
-            '5. TAP TO REWIND: Miss or foul? Tap anywhere to rewind.';
-
-        // "Got it!" button at bottom of card
-        const okBtn = new Node('GotItBtn');
-        okBtn.layer = card.layer;
-        card.addChild(okBtn);
-        okBtn.setPosition(0, -h / 2 + 38, 0);
-        okBtn.addComponent(UITransform).setContentSize(170, 46);
-        okBtn.angle = 2.2;
-        const bg = okBtn.addComponent(Graphics);
-        SketchDraw.box(bg, -85, -23, 170, 46, SKETCH_GREEN, 203, {
-            paperBase: false,
-            scribbleDensity: 7,
-            inkWidth: 2.6,
-            wobble: 2.2,
-        });
-        this._makeGuideLabel(okBtn, 0, 0, 150, 20, SKETCH_INK).string = 'GOT IT!';
-        okBtn.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
-            e.propagationStopped = true;
-            Haptics.tap();
+        T.pill(card, 'Got it', 160, 46, w / 2 - 28 - 80, -h / 2 + 40, 'primary', () => {
             modal.active = false;
-        }, this);
+        }, 16);
 
         this._guideModal = modal;
-        UITweens.punch(card, 1.04, 0.14);
-    }
-
-    private _makeGuideLabel(parent: Node, x: number, y: number, w: number, size: number, color: Color): Label {
-        const n = new Node('Lbl');
-        n.layer = parent.layer;
-        parent.addChild(n);
-        n.setPosition(x, y, 0);
-        n.addComponent(UITransform).setContentSize(w, size + 10);
-        const lbl = n.addComponent(Label);
-        lbl.useSystemFont = true;
-        lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Arial';
-        lbl.fontSize = size;
-        lbl.lineHeight = size + 6;
-        lbl.isBold = true;
-        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-        lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        lbl.color = color;
-        lbl.enableOutline = true;
-        lbl.outlineColor = new Color(255, 252, 240, 210);
-        lbl.outlineWidth = 2;
-        return lbl;
+        UITweens.panelSwap(null, card);
     }
 
     /** Re-apply lock / star visuals (cheap; no re-instantiation). */

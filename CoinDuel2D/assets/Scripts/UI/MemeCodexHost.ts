@@ -3,7 +3,7 @@
  *
  * MemeDictionaryUI already builds its own Grid/Detail nodes when they are
  * missing, so this component only has to:
- *   1. create it once, on a full-screen layer above the menu;
+ *   1. create it once, on a layer above the menu (right of the nav rail when `leftInset` > 0);
  *   2. keep it hidden until the Codex button is pressed;
  *   3. swallow touches so nothing under the book can be pressed;
  *   4. rebuild it when the screen size changes (the book lays out once).
@@ -15,6 +15,9 @@ const { ccclass } = _decorator;
 
 @ccclass('MemeCodexHost')
 export class MemeCodexHost extends Component {
+    /** Width kept free on the left (persistent landscape nav rail). 0 = full screen. */
+    public leftInset = 0;
+
     private _ui: MemeDictionaryUI | null = null;
     private _builtW = 0;
     private _builtH = 0;
@@ -44,16 +47,19 @@ export class MemeCodexHost extends Component {
         container.addChild(root);
 
         const size = view.getVisibleSize();
+        const inset = Math.max(0, this.leftInset);
         const t = root.addComponent(UITransform);
-        t.setContentSize(size.width, size.height);
-        root.setPosition(0, 0, 0);
+        t.setContentSize(size.width - inset, size.height);
+        root.setPosition(inset / 2, 0, 0);
         // The book has gaps between pages and around the bottom bar. Without this,
         // a tap there fell through to Level/Ladder underneath and started a match.
         root.addComponent(BlockInputEvents);
         const widget = root.addComponent(Widget);
         widget.isAlignTop = widget.isAlignBottom = widget.isAlignLeft = widget.isAlignRight = true;
-        widget.top = widget.bottom = widget.left = widget.right = 0;
+        widget.top = widget.bottom = widget.right = 0;
+        widget.left = inset;
 
+        MemeDictionaryUI.pendingLeftInset = inset;
         this._ui = root.addComponent(MemeDictionaryUI);
         root.active = false;
         this._builtW = size.width;
@@ -93,6 +99,11 @@ export class MemeCodexHost extends Component {
         this.scheduleOnce(this._rebuildIfResized, 0);
     }
 
+    /** Visible size can settle without a resize event (preview emulation, scene load): keep the book in sync. */
+    protected update(): void {
+        this._rebuildIfResized();
+    }
+
     /** The book sizes every page from the screen once; rotate/resize needs a fresh build. */
     private _rebuildIfResized(): void {
         const ui = this._ui;
@@ -102,7 +113,8 @@ export class MemeCodexHost extends Component {
         const wasOpen = ui.node.active;
         ui.node.destroy();
         this._ui = null;
-        if (wasOpen) {
+        if (!wasOpen) return; // stale closed book: rebuilt fresh by ensure() on next open
+        {
             const fresh = this.ensure();
             if (fresh) {
                 this._raise(fresh.node);

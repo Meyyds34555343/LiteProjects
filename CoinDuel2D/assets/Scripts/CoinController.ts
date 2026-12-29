@@ -597,7 +597,8 @@ export class CoinController extends Component {
         const tierMult = getMassMultiplierForColor(colorIdx);
         const heavy = this.node.getComponent(HeavyBehavior);
         const heavyScale = heavy ? Math.max(1, heavy.density) : 1;
-        collider.density = baseDensity * tierMult * heavyScale;
+        const perkHeavy = VaultProgress.getHeavyImpactMultiplier();
+        collider.density = baseDensity * tierMult * heavyScale * perkHeavy;
         collider.restitution = CARROM_PHYSICS.coinRestitution;
         collider.friction = CARROM_PHYSICS.coinSurfaceFriction;
         collider.apply();

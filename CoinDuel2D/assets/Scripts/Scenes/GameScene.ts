@@ -1,5 +1,6 @@
-import { _decorator, assetManager, AudioSource, Component, Graphics, instantiate, Node, Prefab, Input, input, KeyCode, EventKeyboard, UITransform, CircleCollider2D, resources, Sprite, SpriteFrame, AudioClip, Color, director, Label, RigidBody2D, Tween, screen, view, Widget, Vec2, Vec3 } from 'cc';
+import { _decorator, assetManager, AudioSource, Component, Graphics, instantiate, Node, Prefab, Input, input, KeyCode, EventKeyboard, UITransform, CircleCollider2D, resources, Sprite, SpriteFrame, AudioClip, Color, director, Label, RigidBody2D, Tween, tween, UIOpacity, screen, view, Widget, Vec2, Vec3 } from 'cc';
 import { BombCoinMarker } from '../BombCoinMarker';
+import { FakeCoinDecoy } from '../FakeCoinDecoy';
 import { I18n } from '../I18n';
 import { RoundManager } from '../RoundManager';
 import { GameLogic } from '../GameLogic';
@@ -103,6 +104,7 @@ export class GameScene extends Component {
     private _levelFiles: string[] = [];
     /** Stars / streak / pity computed at win time, shown under the win board. */
     private _winPayoff: IWinPayoff | null = null;
+    private _lastLadderPayout: { cdu: number; shards: number } | null = null;
     private _exampleBanner: Node | null = null;
     private _examplePlayBtn: Node | null = null;
     private _exampleToken: number = 0;
@@ -113,16 +115,40 @@ export class GameScene extends Component {
     private _exampleTipLbl: Label | null = null;
     /** 天梯模式控制器（仅 GameMode.Ladder 时存在） */
     private _ladder: LadderManager | null = null;
+    /** Full-screen dark transition veil masking legacy scene setup until arena & parallax are ready. */
+    private _fadeVeilRevealed: boolean = false;
 
     protected onLoad(): void {
         ScreenFit.install();
         SketchDraw.preloadKidFont();
         AndroidBack.setHandler(this._onAndroidBack);
+        this._mountDarkFadeVeil();
         this._hideRewardPopup();
         // Q 键开关 DebugPanel（提前注册，即使面板初始 inactive 也能生效）
         input.on(Input.EventType.KEY_DOWN, this._onKeyDown, this);
         screen.on('window-resize', this._fitCameraSoon, this);
         view.on('design-resolution-changed', this._fitCameraSoon, this);
+    }
+
+    /** Cover the viewport immediately on frame 0 so legacy white/blue scene defaults never flash. */
+    private _mountDarkFadeVeil(): void {
+        const uiRoot = director.getScene()?.getChildByName('UICanvas');
+        if (!uiRoot?.isValid) return;
+        this._fadeVeilRevealed = false;
+        // 250ms obsidian matte entry (cubic-bezier(.22,1,.36,1)); revealed once the arena is built.
+        this._revealFn = UITweens.matteEnter(uiRoot, false);
+    }
+
+    private _revealFn: (() => void) | null = null;
+
+    /** Fade out the obsidian matte once the tabletop & backdrop are ready (turn timers wait for it). */
+    private _revealSceneSmoothly(): void {
+        if (this._fadeVeilRevealed) return;
+        this._fadeVeilRevealed = true;
+        const fn = this._revealFn;
+        this._revealFn = null;
+        // One extra frame so ParallaxBackdrop / tile floor have rendered underneath.
+        this.scheduleOnce(() => fn?.(), 0.03);
     }
 
     /** After Canvas/Widget react to a resize or tutorial chrome changes, refit with easing. */
@@ -162,38 +188,38 @@ export class GameScene extends Component {
     private _fitCamera(snap = true): void {
         if (!this.gameLogic?.isValid) return;
         this._syncUiCanvasToVisible();
-        const { top, bottom } = this._measureHudReserve();
-        this.gameLogic.fitCameraToTable(top, bottom, snap);
+        const { top, bottom, left, right } = this._measureHudReserve();
+        this.gameLogic.fitCameraToTable(top, bottom, snap, left, right);
         LevelPovCamera.instance?.captureBase();
     }
 
     /**
-     * Fractions of the screen height taken by UI bands at the top (HUD, tutorial hint)
-     * and bottom (tutorial Skip). Read from Widget offsets so nodes that are hidden
-     * between tutorial steps still reserve their space and the camera doesn't jump.
+     * Fractions of the screen taken by the landscape HUD panels:
+     *  - Top-center slim score/timer bar
+     *  - Left side panel (PULL/PUSH, Pass, SHOTS, BOOST, CAM, SCAN)
+     *  - Right side panel (Quit, Audio, Haptics, Help, Combo multiplier)
+     *  - Minimal bottom margin (plus tutorial skip when active)
      */
-    private _measureHudReserve(): { top: number; bottom: number } {
+    private _measureHudReserve(): { top: number; bottom: number; left: number; right: number } {
         const ui = this.uiManager;
         const canvasT = ui?.node?.parent?.getComponent(UITransform);
-        if (!ui || !canvasT || canvasT.height <= 0) return { top: 0, bottom: 0 };
+        if (!ui || !canvasT || canvasT.height <= 0 || canvasT.width <= 0) {
+            return { top: 0.09, bottom: 0.03, left: 0.11, right: 0.09 };
+        }
+        const W = canvasT.width;
         const H = canvasT.height;
+        const inset = HudSafeArea.insets();
         const tutorial = this.tutorialManager?.layoutNodes;
+
         const topNodes = [
             ui.topHeaderNode,
-            ui.buttonBack?.node,
-            ui.buttonMusicSwith?.node,
-            ui.vibeNode,
-            LevelGuideHUD.buttonNode,
             this._ladder?.hudNode,
-            this._ladder?.demoBtnNode,
             tutorial?.top,
         ];
         const bottomNodes = [
             tutorial?.bottom,
-            this._ladder?.passBtnNode,
-            ...(MechanicInteractHUD.instance?.hudButtons ?? []),
         ];
-        const extent = (n: Node | null | undefined, edge: 'top' | 'bottom'): number => {
+        const extentY = (n: Node | null | undefined, edge: 'top' | 'bottom'): number => {
             if (!n?.isValid) return 0;
             const t = n.getComponent(UITransform);
             const w = n.getComponent(Widget);
@@ -203,21 +229,24 @@ export class GameScene extends Component {
             if (edge === 'bottom' && w.isAlignBottom) return (w.isAbsoluteBottom ? w.bottom : w.bottom * H) + h;
             return 0;
         };
-        let top = 0;
+        let topPx = 56 + inset.top;
         for (const n of topNodes) {
-            if (n === tutorial?.top || n?.activeInHierarchy) top = Math.max(top, extent(n, 'top'));
+            if (n === tutorial?.top || n?.activeInHierarchy) topPx = Math.max(topPx, extentY(n, 'top'));
         }
-        let bottom = 0;
+        let bottomPx = 12 + inset.bottom;
         for (const n of bottomNodes) {
-            if (n === tutorial?.bottom || n?.activeInHierarchy) bottom = Math.max(bottom, extent(n, 'bottom'));
+            if (n === tutorial?.bottom || n?.activeInHierarchy) bottomPx = Math.max(bottomPx, extentY(n, 'bottom'));
         }
-        // HUD widgets already include HudSafeArea.insets(); use Math.max so we never double-count notch/home insets,
-        // plus 12px breathing room so top HUD & bottom dock never touch the wooden frame.
-        const inset = HudSafeArea.insets();
+
+        // Left & right side panel widths (12px breathing room from rails)
+        const leftPx = Math.max(124 + inset.left, 118);
+        const rightPx = Math.max(96 + inset.right, 88);
         const padPx = 12;
         return {
-            top: Math.max(0.08, (Math.max(top, inset.top) + padPx) / H),
-            bottom: Math.max(0.08, (Math.max(bottom, inset.bottom) + padPx) / H),
+            top: Math.min(0.24, Math.max(0.08, (topPx + padPx) / H)),
+            bottom: Math.min(0.18, Math.max(0.03, (bottomPx + padPx) / H)),
+            left: Math.min(0.22, Math.max(0.08, (leftPx + padPx) / W)),
+            right: Math.min(0.18, Math.max(0.06, (rightPx + padPx) / W)),
         };
     }
 
@@ -286,10 +315,9 @@ export class GameScene extends Component {
                 bgNode.setPosition(0, 0, 0);
                 bgNode.addComponent(UITransform).setContentSize(2400, 3600);
                 const g = bgNode.addComponent(Graphics);
-                g.fillColor = ScMobileTheme.NAVY_DEEP;
-                g.rect(-1200, -1800, 2400, 3600);
+                g.fillColor = new Color(13, 16, 21, 255);
+                g.rect(-1800, -1200, 3600, 2400);
                 g.fill();
-                ScMobileTheme.attachBgSprite(bgNode, ScMobileTheme.ARENA_BG, 2400, 3600);
             }
             // Hide any legacy green vertical watermark / apron sprites so the SC Mobile navy backdrop frames the portrait board cleanly
             for (const ch of worldParent.children) {
@@ -325,6 +353,9 @@ export class GameScene extends Component {
             this.tutorialManager.onLayoutChanged = () => this._fitCameraSoon();
         }
 
+        // Safety fallback so the dark transition veil can never remain stuck if an async loader stalls.
+        this.scheduleOnce(() => this._revealSceneSmoothly(), 1.2);
+
         // 加载多语言翻译，完成后翻译场景 Label 并加载游戏配置
         I18n.init(() => {
             this._translateLabels();
@@ -346,7 +377,10 @@ export class GameScene extends Component {
                         LevelManager.clear();
                         // ladder.json (CDN cache → bundled → defaults) decides this match's tier.
                         LadderContent.load(() => {
-                            if (this.node?.isValid) this._startLadder();
+                            if (this.node?.isValid) {
+                                this._startLadder();
+                                this._revealSceneSmoothly();
+                            }
                         });
                         return;
                     }
@@ -375,6 +409,7 @@ export class GameScene extends Component {
                         LevelManager.clear();
                         this.startNewRound();
                     }
+                    this._revealSceneSmoothly();
                 });
             });
         });
@@ -560,6 +595,7 @@ export class GameScene extends Component {
             }
             if (GameScene.mode === GameMode.Ladder) {
                 const payout = VaultProgress.recordWin('ladder', 'Ranked Duel Victory');
+                this._lastLadderPayout = payout;
                 if (this.gameLogic?.coinGroup?.isValid) {
                     JuiceKit.caption(
                         this.gameLogic.coinGroup,
@@ -603,6 +639,7 @@ export class GameScene extends Component {
                     this._winPayoff = {
                         stars: earned,
                         summary: this.gameLogic.getRoundSummary(duration),
+                        payout,
                     };
                     if (!LevelManager.isScratchPack()) {
                         CampaignProgress.applyToLevelManager();
@@ -890,10 +927,9 @@ export class GameScene extends Component {
         gl.enableObstacleAimLine = true;
         gl.enablePowerAimFeedback = true;
 
-        // 封闭桌面：天梯硬币只在桌内运动，不会掉出缺口。
-        // Portrait 9:16 gameplay frame for Ladder Mode with slim 28px walnut rails
-        this.tableController.tableWidth = 720;
-        this.tableController.tableHeight = 1040;
+        // Landscape 16:9 horizontal board (8x5 grid) for Ladder Mode with slim 28px stone/plank rails
+        this.tableController.tableWidth = 1120;
+        this.tableController.tableHeight = 640;
         this.tableController.wallThickness = 28;
         this.tableController.gaps = [];
         this.tableController.gapWidth = 0;
@@ -937,9 +973,19 @@ export class GameScene extends Component {
                 if (Number.isFinite(parsed) && parsed >= 0) streak = Math.floor(parsed);
             }
         } catch { /* native */ }
+        const ladderTierIdx = LadderContent.tierIndex(streak);
+        const ladderBiome = ParallaxBackdrop.themeForLadderTier(ladderTierIdx);
+        gl.arenaBiome = ladderBiome;
+        ParallaxBackdrop.show(
+            this.tableController?.node?.parent ?? gl.node.parent,
+            ladderBiome,
+            this.tableController.tableWidth,
+            this.tableController.tableHeight,
+            this.tableController.wallThickness,
+        );
         this._ladder.applyTier(
             LadderContent.tierFor(streak),
-            LadderContent.tierIndex(streak),
+            ladderTierIdx,
             streak,
             LadderContent.data.memePool,
         );
@@ -1011,6 +1057,7 @@ export class GameScene extends Component {
                     pity: pityAfter
                         ? { progressFrom: pityBefore?.progress ?? 0, progress: pityAfter.progress, winsLeft: pityAfter.winsLeft }
                         : null,
+                    payout: this._lastLadderPayout ?? undefined,
                 };
                 const tierAfter = LadderContent.tierIndex(streakTo);
                 if (tierAfter > tierBefore) tierUp = LadderContent.tierFor(streakTo).name;
@@ -1207,9 +1254,8 @@ export class GameScene extends Component {
         this.gameLogic.mudPrefab = this.mudPrefab;
         this.gameLogic.explosionPrefab = this.explosionPrefab;
 
-        // Convert landscape level JSON (width > height) into a true Portrait 9:16 tabletop via rigid 90° CCW isometry
-        // so every coin distance, collider, Chain Strike shape, and 1-rail bank angle is 100% preserved!
-        const pData = this._toPortraitLevelData(data);
+        // Use native landscape campaign JSON coordinates (width > height, 8x5 horizontal tabletop)
+        const pData = data;
 
         // 桌面尺寸
         this.tableController.tableWidth = pData.width;
@@ -1217,7 +1263,7 @@ export class GameScene extends Component {
         this.gameLogic.tableWidth = pData.width;
         this.gameLogic.tableHeight = pData.height;
 
-        // Slim 28px walnut frame (keeps physics wall bounds & corner pockets strictly synced)
+        // Slim 28px stone/plank frame (keeps physics wall bounds & corner pockets strictly synced)
         const wallThickness = Math.min(28, pData.wall.thickness || 28);
         this.tableController.wallThickness = wallThickness;
         this.gameLogic.wallThickness = wallThickness;
@@ -1228,12 +1274,14 @@ export class GameScene extends Component {
 
         this.tableController.drawTable();
 
-        // Multi-layer clipped parallax arena background (River 1-4 -> Desert 5-8 -> Sunset 9-12)
+        // Tileset biome parallax + low-contrast tiled stone/plank floor (1-7 Stone Dungeon, 8-14 Mossy Planks, 15-20 Lava Forge)
         const stageForTheme = Math.max(1, this._levelIndex + 1);
+        const biome = ParallaxBackdrop.themeForStage(stageForTheme);
+        this.gameLogic.arenaBiome = biome;
         const worldParent = this.tableController?.node?.parent ?? this.gameLogic?.node?.parent;
         ParallaxBackdrop.show(
             worldParent,
-            ParallaxBackdrop.themeForStage(stageForTheme),
+            biome,
             pData.width,
             pData.height,
             wallThickness,
@@ -1257,6 +1305,14 @@ export class GameScene extends Component {
                 this.gameLogic.spawnBlockerAt(item.x, item.y, item.radius);
             } else if (item.type === 'mud') {
                 this.gameLogic.spawnMudAt(item.x, item.y, item.radius);
+            } else if (item.type === 'crate') {
+                this.gameLogic.spawnCrateAt(item.x, item.y, item.radius);
+            } else if (item.type === 'ember_barrel') {
+                this.gameLogic.spawnEmberBarrelAt(item.x, item.y, item.radius);
+            } else if (item.type === 'crystal') {
+                this.gameLogic.spawnCrystalAt(item.x, item.y, item.radius);
+            } else if (item.type === 'saw') {
+                this.gameLogic.spawnSawAt(item.x, item.y, item.radius);
             } else if (item.type === 'bomb') {
                 this.gameLogic.spawnBombCoinAt(this.bomberPrefab, item.x, item.y, item.radius);
             } else if (item.type === 'slide') {
@@ -1364,6 +1420,7 @@ export class GameScene extends Component {
             this._exampleSavedShots = StageWinReplay.load(this._levelIndex + 1, spawnedCoins.length);
             this._exampleShotIdx = 0;
             this._startStageExampleAutoPlay();
+            this._fitCamera(true);
             return;
         }
         // Real play: record clean winning shots so future "▶" replays the exact winning clear!
@@ -1680,8 +1737,9 @@ export class GameScene extends Component {
         }
 
         // 1. Smart physics-verified winning solver:
-        //    Searches ALL allowed (shooter, target) pairs, prioritizes unobstructed Chain Strikes,
-        //    strictly avoids 2-coin fouls, and calculates exact Carrom friction-matched speed!
+        //    Searches ALL allowed (shooter, target) pairs, ignores bombs/decoys, prioritizes unobstructed
+        //    Chain Strikes, uses off-center cut angles when coins line up behind the target (avoiding
+        //    2-coin fouls like Stage 2 Shot 2!), and varies cut/bank/power on retry so it NEVER loops stuck!
         const blockers = gl.getBlockerCircles();
         const r = gl.coinRadius;
         const candidateShooters: Node[] = [];
@@ -1690,7 +1748,8 @@ export class GameScene extends Component {
         } else {
             for (const c of coins) {
                 const ctrl = c.getComponent(CoinController);
-                if (ctrl && ctrl.allowedOperation && !ctrl.openingLocked) {
+                if (ctrl && ctrl.allowedOperation && !ctrl.openingLocked
+                    && !c.getComponent(BombCoinMarker) && !c.getComponent(FakeCoinDecoy)) {
                     candidateShooters.push(c);
                 }
             }
@@ -1707,21 +1766,37 @@ export class GameScene extends Component {
         let bestTarget: Node = coins.find((c) => c !== shooter) ?? coins[0];
         let bestScore = Infinity;
         let bestHasBehind = false;
+        let bestCutSide = 1; // +1 or -1 perpendicular side with more open room behind target
 
         for (const s of candidateShooters) {
-            const targets = coins.filter((c) => c !== s);
+            const targets = coins.filter((c) =>
+                c !== s && !c.getComponent(BombCoinMarker) && !c.getComponent(FakeCoinDecoy),
+            );
             for (const t of targets) {
                 const dxT = t.position.x - s.position.x;
                 const dyT = t.position.y - s.position.y;
                 const d = Math.hypot(dxT, dyT);
                 if (d < r * 1.5) continue;
 
-                const clearCoins = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, s.position, t.position) >= r * 2.35);
-                const clearBlks = blockers.every((b) => this._segPointDist(b.x, b.y, s.position, t.position) >= b.r + r * 1.25);
+                const clearCoins = coins.every((o) =>
+                    o === s || o === t || this._segPointDist(o.position.x, o.position.y, s.position, t.position) >= r * 2.25,
+                );
+                const clearBlks = blockers.every((b) => this._segPointDist(b.x, b.y, s.position, t.position) >= b.r + r * 1.2);
                 const uxT = dxT / d;
                 const uyT = dyT / d;
-                const behindEnd = new Vec3(t.position.x + uxT * 170, t.position.y + uyT * 170, 0);
-                const clearBehind = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, t.position, behindEnd) >= r * 2.25);
+                const behindEnd = new Vec3(t.position.x + uxT * 200, t.position.y + uyT * 200, 0);
+                const clearBehind = coins.every((o) =>
+                    o === s || o === t || this._segPointDist(o.position.x, o.position.y, t.position, behindEnd) >= r * 2.35,
+                );
+
+                // Pick which perpendicular cut side (+perp vs -perp) has more open space away from walls/coins
+                const px = -uyT;
+                const py = uxT;
+                const hw = gl.tableWidth / 2 - gl.wallThickness;
+                const hh = gl.tableHeight / 2 - gl.wallThickness;
+                const plusRoom = Math.min(hw - Math.abs(t.position.x + px * 90), hh - Math.abs(t.position.y + py * 90));
+                const minusRoom = Math.min(hw - Math.abs(t.position.x - px * 90), hh - Math.abs(t.position.y - py * 90));
+                const cutSide = plusRoom >= minusRoom ? 1 : -1;
 
                 const triggersChain = !!MemeChainLink.instance?.hasChain(t, s);
                 const isPlanned = (s === plannedShooter && t === plannedTarget && clearCoins && clearBlks);
@@ -1741,6 +1816,7 @@ export class GameScene extends Component {
                     shooter = s;
                     bestTarget = t;
                     bestHasBehind = !clearBehind;
+                    bestCutSide = cutSide;
                 }
             }
         }
@@ -1756,21 +1832,46 @@ export class GameScene extends Component {
             this._exampleTipLbl.string = isFinalShot ? `Final Shot! K.O. · ${tip}` : `Shot ${shotNo} · ${tip}`;
         }
 
-        // Exact physics-matched Carrom glide speed for current floorFrictionMultiplier:
-        // gentle kiss into target coin so it NEVER blasts into a secondary 2-coin foul!
+        // Exact physics-matched Carrom glide speed + automatic billiard cut offset when another coin
+        // sits directly behind the target (prevents collinear 2-coin fouls like Stage 2 Shot 2!).
         this._exampleBusy = true;
-        const dx = bestTarget.position.x - shooter.position.x;
-        const dy = bestTarget.position.y - shooter.position.y;
+        const rawDx = bestTarget.position.x - shooter.position.x;
+        const rawDy = bestTarget.position.y - shooter.position.y;
+        const rawDist = Math.max(1, Math.hypot(rawDx, rawDy));
+        const rawUx = rawDx / rawDist;
+        const rawUy = rawDy / rawDist;
+
+        // Lateral cut offset: when a coin sits behind the target (or on retry), aim off-center
+        // so the target coin deflects cleanly sideways away from the coin behind it!
+        let cutFrac = 0;
+        if (bestHasBehind) {
+            // Aim to graze the side of the target coin (0.85..1.15 * r) so knockback angles ~35-50° sideways
+            const sideSign = this._exampleRetryCount % 2 === 0 ? bestCutSide : -bestCutSide;
+            cutFrac = sideSign * (0.92 + Math.min(0.32, this._exampleRetryCount * 0.12));
+        } else if (this._exampleRetryCount > 0) {
+            const sideSign = this._exampleRetryCount % 2 === 0 ? bestCutSide : -bestCutSide;
+            cutFrac = sideSign * Math.min(0.75, this._exampleRetryCount * 0.25);
+        }
+        const perpX = -rawUy;
+        const perpY = rawUx;
+        const aimPtX = bestTarget.position.x + perpX * (r * cutFrac);
+        const aimPtY = bestTarget.position.y + perpY * (r * cutFrac);
+
+        const dx = aimPtX - shooter.position.x;
+        const dy = aimPtY - shooter.position.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
         const ux = dx / dist;
         const uy = dy / dist;
 
         const effDamp = Math.max(1.2, gl.coinDamping * gl.floorFrictionMultiplier);
-        const overshootPx = bestHasBehind ? 55 : 135;
-        const retryBoost = 1 + Math.min(0.45, this._exampleRetryCount * 0.14);
-        const targetDistPx = Math.max(60, dist - r * 1.4 + overshootPx);
-        const speed = Math.min(180, Math.max(22, ((targetDistPx * effDamp) / 32) * retryBoost));
-        const pull = Math.min(340, Math.max(110, speed / Math.max(0.25, gl.velocityFactor)));
+        // On collinear shots (coin behind target), use a gentle kiss speed so target doesn't slam into coin #2!
+        const overshootPx = bestHasBehind ? 18 : 115;
+        const retryScale = bestHasBehind
+            ? Math.max(0.72, 1 - this._exampleRetryCount * 0.08)
+            : (1 + Math.min(0.35, this._exampleRetryCount * 0.12));
+        const targetDistPx = Math.max(55, dist - r * 1.45 + overshootPx);
+        const speed = Math.min(180, Math.max(18, ((targetDistPx * effDamp) / 32) * retryScale));
+        const pull = Math.min(340, Math.max(100, speed / Math.max(0.25, gl.velocityFactor)));
 
         gl.drawAimLine(shooter.position.x, shooter.position.y, ux * pull, uy * pull, shooter);
 

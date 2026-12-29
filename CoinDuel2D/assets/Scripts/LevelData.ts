@@ -47,8 +47,50 @@ export interface LevelBombData {
     radius: number;
 }
 
-/** 关卡条目：通过 type 字段区分硬币/障碍物/陷阱/炸弹硬币 */
-export type LevelItemData = LevelCoinData | LevelBlockData | LevelMudData | LevelBombData | LevelDecoyData | LevelSlideData;
+/** 关卡条目：通过 type 字段区分硬币/障碍物/陷阱/炸弹硬币/木箱/火药桶/水晶/锯轮 */
+export type LevelItemData =
+    | LevelCoinData
+    | LevelBlockData
+    | LevelMudData
+    | LevelBombData
+    | LevelDecoyData
+    | LevelSlideData
+    | LevelCrateData
+    | LevelEmberBarrelData
+    | LevelCrystalData
+    | LevelSawData;
+
+/** 2-hit destructible wooden crate (cracks on hit 1, shatters on hit 2 or 1 hit from DOGE BULLION). */
+export interface LevelCrateData {
+    type: 'crate';
+    x: number;
+    y: number;
+    radius?: number;
+}
+
+/** 1-hit explosive ember barrel (1.5-cell shockwave blasts coins, chains damage, ignites fire trail). */
+export interface LevelEmberBarrelData {
+    type: 'ember_barrel';
+    x: number;
+    y: number;
+    radius?: number;
+}
+
+/** 1-hit fragile crystal (shatters cleanly with 0.95 velocity retention and extends CHAIN combo window). */
+export interface LevelCrystalData {
+    type: 'crystal';
+    x: number;
+    y: number;
+    radius?: number;
+}
+
+/** Spinning saw / spike bumper (deflects coins at boosted speed with metallic sparks). */
+export interface LevelSawData {
+    type: 'saw';
+    x: number;
+    y: number;
+    radius?: number;
+}
 
 /**
  * Directional slide tile: moving coins whose centre is inside get a steady,

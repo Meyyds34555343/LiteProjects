@@ -343,7 +343,7 @@
       { type: 'config_physics', message0: 'physics friction %1 restitution %2 time-reverse %3 aim %4', args0: [{ type: 'field_number', name: 'FRICTION', value: 0.35, min: 0, max: 1 }, { type: 'field_number', name: 'RESTITUTION', value: 1, min: 0, max: 2 }, { type: 'field_dropdown', name: 'TIME_REVERSE', options: [['ON','true'],['OFF','false']] }, { type: 'field_number', name: 'AIM', value: 1, min: 0.1, max: 3 }], colour: H.rules },
       { type: 'level_setup', message0: 'level id %1 size %2 x %3 wall %4', args0: [{ type: 'field_number', name: 'ID', value: 1, min: 1 }, { type: 'field_number', name: 'WIDTH', value: 800, min: 200 }, { type: 'field_number', name: 'HEIGHT', value: 600, min: 200 }, { type: 'field_number', name: 'WALL', value: 64, min: 8 }], colour: H.level },
       { type: 'level_place', message0: 'place %1 at x %2 y %3 r %4 class %5 skin %6 url %7 meme %8 mudμ %9', args0: [
-        { type: 'field_dropdown', name: 'KIND', options: [['出手币 striker','striker'],['目标币 target','target'],['击退 knockback','knockback'],['冰冻 freeze','freeze'],['闪身 flash','flash'],['炸弹 bomb','bomb'],['障碍 block','block'],['泥地 mud','mud'],['重币 heavy','heavy'],['脉冲 pulse','pulse'],['弹墙 ricochet','ricochet']] },
+        { type: 'field_dropdown', name: 'KIND', options: [['出手币 striker','striker'],['目标币 target','target'],['击退 knockback','knockback'],['冰冻 freeze','freeze'],['闪身 flash','flash'],['炸弹 bomb','bomb'],['障碍 block','block'],['木箱 crate','crate'],['火药桶 ember_barrel','ember_barrel'],['水晶 crystal','crystal'],['锯轮 saw','saw'],['泥地 mud','mud'],['重币 heavy','heavy'],['脉冲 pulse','pulse'],['弹墙 ricochet','ricochet']] },
         { type: 'field_number', name: 'X', value: 0 }, { type: 'field_number', name: 'Y', value: 0 },
         { type: 'field_number', name: 'RADIUS', value: 32, min: 8 }, { type: 'field_number', name: 'CLASS', value: 1, min: 1, max: 20 },
         { type: 'field_dropdown', name: 'SKIN', options: [['(none)',''],['gold','gold'],['silver','silver'],['copper','copper'],['ice','ice'],['coin_1','coin_1'],['coin_2','coin_2']] },
@@ -426,6 +426,10 @@
       if (kind === 'ricochet') return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: true, radius: radius, behavior: 'RicochetBehavior', behaviors: ['RicochetBehavior'] }, skinBits);
       if (kind === 'bomb') return Object.assign({ type: 'bomb', class: cls, x: x, y: y, radius: radius }, skinBits);
       if (kind === 'block') return { type: 'block', x: x, y: y, shape: 'circle', radius: radius };
+      if (kind === 'crate') return { type: 'crate', x: x, y: y, radius: radius };
+      if (kind === 'ember_barrel') return { type: 'ember_barrel', x: x, y: y, radius: radius };
+      if (kind === 'crystal') return { type: 'crystal', x: x, y: y, radius: radius };
+      if (kind === 'saw') return { type: 'saw', x: x, y: y, radius: radius };
       if (kind === 'mud') return { type: 'mud', x: x, y: y, shape: 'circle', radius: radius, friction: extra.friction != null ? extra.friction : 0.5 };
       return Object.assign({ type: 'coin', class: cls, x: x, y: y, canshot: false, radius: radius }, skinBits);
     }

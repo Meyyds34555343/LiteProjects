@@ -1,4 +1,4 @@
-import { CircleCollider2D, Color, Component, Graphics, Label, Node, UITransform, _decorator } from 'cc';
+import { CircleCollider2D, Color, Component, Graphics, Label, Node, UIOpacity, UITransform, _decorator } from 'cc';
 import type { GameLogic } from '../GameLogic';
 import { CoinController } from '../CoinController';
 import { LevelPovCamera } from './LevelPovCamera';
@@ -472,25 +472,44 @@ export class HitboxIndicator extends Component {
         for (let i = 0; i < this._foulCoins.length; i++) {
             const coin = this._foulCoins[i];
             const r = this._foulRadii[i] ?? 24;
+            const isFoul = i >= 1;
+            const pw = isFoul ? 86 : 54;
+            const ph = 20;
+
             const n = new Node(`HitTag_${i + 1}`);
             n.layer = 1;
             this._badgeRoot.addChild(n);
-            n.setPosition(coin.position.x, coin.position.y + r + 16, 0);
-            n.addComponent(UITransform).setContentSize(110, 26);
+            n.setPosition(coin.position.x, coin.position.y + r + 15, 0);
+            n.addComponent(UITransform).setContentSize(pw, ph);
+            n.addComponent(UIOpacity).opacity = 255;
 
-            const lbl = n.addComponent(Label);
+            // Sleek compact dark translucent pill rgba(15, 15, 18, 0.85) with subtle border
+            const bg = n.addComponent(Graphics);
+            bg.fillColor = new Color(15, 15, 18, 217);
+            bg.roundRect(-pw / 2, -ph / 2, pw, ph, ph / 2);
+            bg.fill();
+            bg.strokeColor = isFoul
+                ? new Color(248, 113, 113, 115)
+                : new Color(252, 211, 77, 115);
+            bg.lineWidth = 1.2;
+            bg.roundRect(-pw / 2, -ph / 2, pw, ph, ph / 2);
+            bg.stroke();
+
+            const txtNode = new Node('Text');
+            txtNode.layer = 1;
+            n.addChild(txtNode);
+            txtNode.addComponent(UITransform).setContentSize(pw - 8, ph);
+            const lbl = txtNode.addComponent(Label);
             lbl.useSystemFont = true;
             lbl.fontFamily = 'Arial';
-            lbl.fontSize = i === 0 ? 18 : 20;
-            lbl.lineHeight = 22;
+            lbl.fontSize = 11;
+            lbl.lineHeight = 14;
             lbl.isBold = true;
             lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
             lbl.verticalAlign = Label.VerticalAlign.CENTER;
-            lbl.color = i === 0 ? new Color(255, 224, 96, 255) : new Color(255, 72, 72, 255);
-            lbl.enableOutline = true;
-            lbl.outlineColor = new Color(16, 18, 24, 245);
-            lbl.outlineWidth = 3;
-            lbl.string = i === 0 ? 'HIT #1' : `HIT #${i + 1} FOUL`;
+            lbl.color = isFoul ? new Color(248, 113, 113, 245) : new Color(252, 211, 77, 245);
+            lbl.enableOutline = false;
+            lbl.string = isFoul ? `HIT #${i + 1} FOUL` : 'HIT #1';
         }
     }
 
@@ -674,21 +693,25 @@ export class HitboxIndicator extends Component {
         if (this._foulCoins.length < 2) return;
 
         const fade = Math.min(1, this._foulTimer / 0.35);
-        const pulse = 1 + 0.12 * Math.sin(this._foulTimer * 24);
+        const elapsed = Math.max(0, this._foulDuration - this._foulTimer);
+        // Connecting red lines fade out cleanly after 0.3s so coins stay unobstructed
+        const lineFade = Math.max(0, 1 - elapsed / 0.30);
+        const pulse = 1 + 0.06 * Math.sin(this._foulTimer * 20);
 
-        // Red connector line linking the hit coins so chain / double hits are unmistakable
-        g.strokeColor = new Color(255, 64, 64, Math.round(220 * fade));
-        g.lineWidth = 3;
-        for (let i = 0; i < this._foulCoins.length - 1; i++) {
-            const a = this._foulCoins[i];
-            const b = this._foulCoins[i + 1];
-            if (!a?.isValid || !b?.isValid) continue;
-            g.moveTo(a.position.x, a.position.y);
-            g.lineTo(b.position.x, b.position.y);
+        if (lineFade > 0.02) {
+            g.strokeColor = new Color(248, 113, 113, Math.round(165 * lineFade));
+            g.lineWidth = 2.0;
+            for (let i = 0; i < this._foulCoins.length - 1; i++) {
+                const a = this._foulCoins[i];
+                const b = this._foulCoins[i + 1];
+                if (!a?.isValid || !b?.isValid) continue;
+                g.moveTo(a.position.x, a.position.y);
+                g.lineTo(b.position.x, b.position.y);
+            }
+            g.stroke();
         }
-        g.stroke();
 
-        // Bold exact-hitbox rings on every touched coin + keep #1/#2 badges tracking their coins
+        // Subtle hitbox rings on touched coins + compact dark pills tracking them
         const badges = this._badgeRoot?.children ?? [];
         for (let i = 0; i < this._foulCoins.length; i++) {
             const c = this._foulCoins[i];
@@ -699,20 +722,22 @@ export class HitboxIndicator extends Component {
             const isFoul = i >= 1;
 
             g.fillColor = isFoul
-                ? new Color(255, 52, 52, Math.round(78 * fade))
-                : new Color(255, 206, 66, Math.round(52 * fade));
+                ? new Color(248, 113, 113, Math.round(34 * fade))
+                : new Color(252, 211, 77, Math.round(26 * fade));
             g.circle(x, y, r);
             g.fill();
 
             g.strokeColor = isFoul
-                ? new Color(255, 56, 56, Math.round(250 * fade))
-                : new Color(255, 214, 72, Math.round(240 * fade));
-            g.lineWidth = isFoul ? 4 : 3;
+                ? new Color(248, 113, 113, Math.round(205 * fade))
+                : new Color(252, 211, 77, Math.round(195 * fade));
+            g.lineWidth = isFoul ? 2.6 : 2.0;
             g.circle(x, y, r * pulse);
             g.stroke();
 
             if (badges[i]?.isValid) {
-                badges[i].setPosition(x, y + r + 18, 0);
+                badges[i].setPosition(x, y + r + 15, 0);
+                const op = badges[i].getComponent(UIOpacity);
+                if (op) op.opacity = Math.round(255 * fade);
             }
         }
     }

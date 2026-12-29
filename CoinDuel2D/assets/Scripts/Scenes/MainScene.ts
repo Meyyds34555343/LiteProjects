@@ -20,6 +20,7 @@ import { Color, Vec3 } from 'cc';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
 import { LADDER_UNLOCK_STAGE } from '../Campaign/CampaignConfig';
 import { BankingShellUI } from '../UI/BankingShellUI';
+import { FintechTheme } from '../UI/FintechTheme';
 const { ccclass, property } = _decorator;
 
 @ccclass('MainScene')
@@ -45,6 +46,8 @@ export class MainScene extends Component {
 
     onLoad() {
         ScreenFit.install();
+        // 250ms obsidian matte entry so menus never pop in or flash bright.
+        UITweens.matteEnter(this.node);
         SketchDraw.preloadKidFont();
         director.getScene()?.getComponentInChildren(MemeRewardPopup)?.hideImmediately();
         // Always start on CoinDuel main with a clean mode; wipe leftover Scratch so Ladder/campaign stay clean.
@@ -57,12 +60,9 @@ export class MainScene extends Component {
         }
 
         this._setupCodex();
-        // Floating meme coins framing the CoinDuel logo & menu buttons (just above the background).
+        // The landscape dark fintech shell (BankingShellUI) fully covers the legacy menu, so the old
+        // light paper backdrop / floating meme layer are no longer attached (no bright flash, less work).
         const canvas = this.node.parent ?? this.node;
-        const logoNode = canvas.getChildByName('Logo');
-        const bgIdx = logoNode ? Math.max(1, logoNode.getSiblingIndex()) : 1;
-        SketchDraw.attachPaperBackdrop(canvas, bgIdx);
-        MemeBackdrop.attach(canvas, 'menu', bgIdx + 1);
 
         // Android Back: close the codex if it is open; otherwise "press again to exit".
         AndroidBack.setHandler(this._onBack);
@@ -122,6 +122,8 @@ export class MainScene extends Component {
                 const codexOverlay = canvas.children.find((c) => c.name.indexOf('Codex') >= 0 && c.name !== 'ButtonCodex');
                 if (codexOverlay?.isValid) codexOverlay.setSiblingIndex(canvas.children.length - 1);
             },
+            isCodexOpen: () => !!this._codexHost?.isOpen,
+            closeCodex: () => this._codexHost?.close(),
         });
         if (SoundManager.instance == null) {
             let sm = instantiate(this.soundManagerPrefab);
@@ -310,6 +312,8 @@ export class MainScene extends Component {
             this._codexHost = this.getComponent(MemeCodexHost)
                 ?? this.addComponent(MemeCodexHost);
         }
+        // Keep the persistent nav rail visible & tappable to the left of the Codex.
+        this._codexHost.leftInset = FintechTheme.RAIL_W;
         if (!this._codexButton) {
             this._codexButton = this.getComponent(CodexMenuButton)
                 ?? this.addComponent(CodexMenuButton);

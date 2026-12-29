@@ -76,16 +76,16 @@ export class LevelGuideHUD extends Component {
         const widget = btn.addComponent(Widget);
         widget.isAlignTop = true;
         widget.isAbsoluteTop = true;
-        widget.top = 16 + inset.top;
-        widget.isAlignLeft = true;
-        widget.isAbsoluteLeft = true;
-        widget.left = 14 + inset.left;
+        widget.top = 216 + inset.top;
+        widget.isAlignRight = true;
+        widget.isAbsoluteRight = true;
+        widget.right = 16 + inset.right;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
         btn.angle = 0;
         const g = btn.addComponent(Graphics);
-        g.fillColor = new Color(14, 18, 28, 138);
+        g.fillColor = new Color(15, 15, 18, 217);
         g.circle(0, 0, s / 2);
         g.fill();
         g.strokeColor = new Color(255, 255, 255, 36);

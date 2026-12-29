@@ -110,8 +110,15 @@ export class MechanicInteractHUD extends Component {
         }
         if (this._scanWidget?.isValid) {
             const inset = HudSafeArea.insets();
-            // Ladder: SCAN takes CAM's bottom-right slot; Level Mode: sits cleanly above CAM.
-            this._scanWidget.bottom = (on ? 26 : 26 + 36 + 8) + inset.bottom;
+            // Left side panel: Ladder puts SCAN right below Pass; Level Mode puts it at bottom of left stack
+            this._scanWidget.isAlignBottom = false;
+            this._scanWidget.isAlignTop = true;
+            this._scanWidget.isAbsoluteTop = true;
+            this._scanWidget.top = (on ? 168 : 264) + inset.top;
+            this._scanWidget.isAlignRight = false;
+            this._scanWidget.isAlignLeft = true;
+            this._scanWidget.isAbsoluteLeft = true;
+            this._scanWidget.left = 14 + inset.left;
             this._scanWidget.updateAlignment();
         }
     }
@@ -156,14 +163,15 @@ export class MechanicInteractHUD extends Component {
         if (!show) return;
         const left = Math.max(0, this._shotsBudget - this._shotsUsed);
         this._shotsLbl.string = `SHOTS ${left}/${this._shotsBudget}`;
+        this._shotsLbl.fontFamily = 'Menlo, Consolas, monospace';
         const low = left <= 1;
         this._drawDarkPill(
             this._shotsPill.getComponent(Graphics),
-            102,
-            32,
-            low ? new Color(110, 26, 30, 210) : new Color(14, 18, 28, 192),
-            low ? new Color(245, 112, 108, 190) : new Color(255, 255, 255, 42),
-            1.1,
+            106,
+            34,
+            low ? new Color(110, 26, 30, 224) : new Color(15, 15, 18, 217),
+            low ? new Color(248, 113, 113, 180) : new Color(255, 255, 255, 26),
+            1.0,
         );
         this._shotsLbl.color = low ? new Color(255, 214, 210, 248) : new Color(224, 234, 248, 232);
         if (this._shotsUsed > 0) UITweens.punch(this._shotsPill, 1.08, 0.12);
@@ -251,105 +259,82 @@ export class MechanicInteractHUD extends Component {
 
     private _buildButtons(): void {
         const inset = HudSafeArea.insets();
-        const safeBottom = 26 + inset.bottom;
-        const safeRight = 16 + inset.right;
-        const safeLeft = 16 + inset.left;
+        const safeLeft = 14 + inset.left;
+        const safeTop = 72 + inset.top;
+        const pillW = 106;
+        const pillH = 36;
+        const stepY = 46;
 
-        // 1. Bottom-right CAM POV toggle (sleek dark translucent pill, safe from bottom edge)
-        const cam = new Node('BtnLevelPov');
-        cam.layer = this.node.layer;
-        this.node.addChild(cam);
-        const cw = 88;
-        const ch = 36;
-        cam.addComponent(UITransform).setContentSize(cw, ch);
-        const cwgt = cam.addComponent(Widget);
-        cwgt.isAlignBottom = true;
-        cwgt.isAbsoluteBottom = true;
-        cwgt.bottom = safeBottom;
-        cwgt.isAlignRight = true;
-        cwgt.isAbsoluteRight = true;
-        cwgt.right = safeRight;
-        cwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        cwgt.updateAlignment();
-        cam.angle = 0;
-        const cg = cam.addComponent(Graphics);
-        this._drawDarkPill(cg, cw, ch, new Color(14, 18, 28, 192), new Color(255, 255, 255, 42));
-        this._camLbl = this._makeLabel(cam, 0, 0, cw - 8, 12, new Color(224, 234, 248, 232));
-        cam.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
-            e.propagationStopped = true;
-            Haptics.tap();
-            UITweens.punch(cam, 1.1, 0.12);
-            const next = LevelPovCamera.instance?.cycleMode() ?? 'dynamic';
-            this._refreshButtons(next);
-            this.showInspector(
-                `CAMERA · ${next.toUpperCase()}`,
-                next === 'dynamic'
-                    ? 'Smoothly leans toward your aim & zooms into shots.'
-                    : next === 'focus'
-                        ? 'Closer tactical zoom + exact coin hitboxes & touch indicators!'
-                        : 'Classic steady overhead tabletop view.',
-                2.0,
-            );
-        }, this);
-        this._camBtn = cam;
+        const pinLeft = (n: Node, topPx: number) => {
+            const wgt = n.addComponent(Widget);
+            wgt.isAlignTop = true;
+            wgt.isAbsoluteTop = true;
+            wgt.top = topPx;
+            wgt.isAlignLeft = true;
+            wgt.isAbsoluteLeft = true;
+            wgt.left = safeLeft;
+            wgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+            wgt.updateAlignment();
+            return wgt;
+        };
 
-        // 1b. Low-contrast Hitbox Scanner text toggle (above CAM in Level Mode, bottom-right in Ladder)
-        const scan = new Node('BtnHitboxScan');
-        scan.layer = this.node.layer;
-        this.node.addChild(scan);
-        const sw = 76;
-        const sh = 32;
-        scan.addComponent(UITransform).setContentSize(sw, sh);
-        const scwgt = scan.addComponent(Widget);
-        scwgt.isAlignBottom = true;
-        scwgt.isAbsoluteBottom = true;
-        scwgt.bottom = safeBottom + ch + 8;
-        scwgt.isAlignRight = true;
-        scwgt.isAbsoluteRight = true;
-        scwgt.right = safeRight;
-        scwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        scwgt.updateAlignment();
-        scan.angle = 0;
-        scan.addComponent(Graphics);
-        this._scanWidget = scwgt;
-        this._scanLbl = this._makeLabel(scan, 0, 0, sw - 6, 12, new Color(216, 226, 240, 200));
-        scan.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+        // Left side panel slot 1: PULL / PUSH control mode toggle
+        const ctrl = new Node('BtnControlMode');
+        ctrl.layer = this.node.layer;
+        this.node.addChild(ctrl);
+        ctrl.addComponent(UITransform).setContentSize(pillW, pillH);
+        pinLeft(ctrl, safeTop);
+        ctrl.angle = 0;
+        ctrl.addComponent(Graphics);
+        this._ctrlLbl = this._makeLabel(ctrl, 0, 0, pillW - 8, 12, new Color(232, 234, 237, 235));
+        ctrl.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
-            this._scannerOn = !this._scannerOn;
+            const next = CoinController.toggleControlMode();
             Haptics.tap();
-            UITweens.punch(scan, 1.1, 0.12);
+            UITweens.punch(ctrl, 1.08, 0.12);
             this._refreshButtons();
             this.showInspector(
-                this._scannerOn ? 'HITBOX SCANNER · ON' : 'HITBOX SCANNER · OFF',
-                this._scannerOn
-                    ? 'Blueprint ruler active: exact colliders, touch dots & px clearance!'
-                    : (this._ladderMode
-                        ? 'Hidden. Tap SCAN anytime to inspect hitboxes and chain zones.'
-                        : 'Hidden. Switch to CAM: ZOOM or tap SCAN anytime to inspect hitboxes.'),
+                next === 'push' ? 'PUSH MODE · SWIPE' : 'PULL MODE · SLINGSHOT',
+                next === 'push'
+                    ? 'Swipe toward where you want the coin to go!'
+                    : 'Pull back like a slingshot to aim and launch.',
                 2.2,
             );
         }, this);
-        this._scanBtn = scan;
+        this._ctrlBtn = ctrl;
 
-        // 2. Bottom-right BOOST +35% active ability pill (sits cleanly left of CAM)
+        // Left side panel slot 2 (Level Mode): SHOTS counter (Ladder puts Pass button in this slot)
+        const shots = new Node('ShotBudgetPill');
+        shots.layer = this.node.layer;
+        this.node.addChild(shots);
+        shots.addComponent(UITransform).setContentSize(pillW, 34);
+        pinLeft(shots, safeTop + stepY);
+        shots.angle = 0;
+        shots.addComponent(Graphics);
+        this._shotsLbl = this._makeLabel(shots, 0, 0, pillW - 8, 12, new Color(232, 234, 237, 235));
+        this._shotsLbl.fontFamily = 'Menlo, Consolas, monospace';
+        shots.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            this.showInspector(
+                'SHOT BUDGET',
+                'Clear the board within this many clean shots. Plan chains & banks!',
+                2.4,
+            );
+        }, this);
+        shots.active = false;
+        this._shotsPill = shots;
+        this._refreshShots();
+
+        // Left side panel slot 3 (Level Mode): BOOST +35% active ability pill
         const boost = new Node('BtnChainBoost');
         boost.layer = this.node.layer;
         this.node.addChild(boost);
-        const bw = 102;
-        const bh = 36;
-        boost.addComponent(UITransform).setContentSize(bw, bh);
-        const bwgt = boost.addComponent(Widget);
-        bwgt.isAlignBottom = true;
-        bwgt.isAbsoluteBottom = true;
-        bwgt.bottom = safeBottom;
-        bwgt.isAlignRight = true;
-        bwgt.isAbsoluteRight = true;
-        bwgt.right = safeRight + cw + 8;
-        bwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        bwgt.updateAlignment();
+        boost.addComponent(UITransform).setContentSize(pillW, pillH);
+        pinLeft(boost, safeTop + stepY * 2);
         boost.angle = 0;
         boost.addComponent(Graphics);
-        this._boostLbl = this._makeLabel(boost, 0, 0, bw - 8, 12, new Color(224, 234, 248, 232));
+        this._boostLbl = this._makeLabel(boost, 0, 0, pillW - 8, 11, new Color(232, 234, 237, 235));
+        this._boostLbl.fontFamily = 'Menlo, Consolas, monospace';
         boost.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
             if (this._boostActive) return;
@@ -368,7 +353,7 @@ export class MechanicInteractHUD extends Component {
             MemeChainLink.instance?.setBoostMultiplier(1.35);
             Haptics.combo(2);
             UITweens.sfx('clink', 1.25);
-            UITweens.punch(boost, 1.15, 0.14);
+            UITweens.punch(boost, 1.12, 0.14);
             this._refreshButtons();
             this.showInspector(
                 'CHAIN BOOST ACTIVE!',
@@ -378,69 +363,60 @@ export class MechanicInteractHUD extends Component {
         }, this);
         this._boostBtn = boost;
 
-        // 3. Shot budget pill stacked cleanly above BOOST
-        const shots = new Node('ShotBudgetPill');
-        shots.layer = this.node.layer;
-        this.node.addChild(shots);
-        shots.addComponent(UITransform).setContentSize(102, 32);
-        const swgt = shots.addComponent(Widget);
-        swgt.isAlignBottom = true;
-        swgt.isAbsoluteBottom = true;
-        swgt.bottom = safeBottom + bh + 8;
-        swgt.isAlignRight = true;
-        swgt.isAbsoluteRight = true;
-        swgt.right = safeRight + cw + 8;
-        swgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        swgt.updateAlignment();
-        shots.angle = 0;
-        shots.addComponent(Graphics);
-        this._shotsLbl = this._makeLabel(shots, 0, 0, 92, 12, new Color(224, 234, 248, 232));
-        shots.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+        // Left side panel slot 4 (Level Mode): CAM POV toggle
+        const cam = new Node('BtnLevelPov');
+        cam.layer = this.node.layer;
+        this.node.addChild(cam);
+        cam.addComponent(UITransform).setContentSize(pillW, pillH);
+        pinLeft(cam, safeTop + stepY * 3);
+        cam.angle = 0;
+        const cg = cam.addComponent(Graphics);
+        this._drawDarkPill(cg, pillW, pillH, new Color(15, 15, 18, 217), new Color(255, 255, 255, 26));
+        this._camLbl = this._makeLabel(cam, 0, 0, pillW - 8, 12, new Color(232, 234, 237, 235));
+        cam.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
+            Haptics.tap();
+            UITweens.punch(cam, 1.08, 0.12);
+            const next = LevelPovCamera.instance?.cycleMode() ?? 'dynamic';
+            this._refreshButtons(next);
             this.showInspector(
-                'SHOT BUDGET',
-                'Clear the board within this many clean shots. Plan chains & banks!',
-                2.4,
+                `CAMERA · ${next.toUpperCase()}`,
+                next === 'dynamic'
+                    ? 'Smoothly leans toward your aim & zooms into shots.'
+                    : next === 'focus'
+                        ? 'Closer tactical zoom + exact coin hitboxes & touch indicators!'
+                        : 'Classic steady overhead tabletop view.',
+                2.0,
             );
         }, this);
-        shots.active = false;
-        this._shotsPill = shots;
-        this._refreshShots();
+        this._camBtn = cam;
 
-        // 4. Bottom-left sleek dark translucent Control Mode toggle (PULL / PUSH)
-        const ctrl = new Node('BtnControlMode');
-        ctrl.layer = this.node.layer;
-        this.node.addChild(ctrl);
-        const mw = 78;
-        const mh = 36;
-        ctrl.addComponent(UITransform).setContentSize(mw, mh);
-        const mwgt = ctrl.addComponent(Widget);
-        mwgt.isAlignBottom = true;
-        mwgt.isAbsoluteBottom = true;
-        mwgt.bottom = safeBottom;
-        mwgt.isAlignLeft = true;
-        mwgt.isAbsoluteLeft = true;
-        mwgt.left = safeLeft;
-        mwgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
-        mwgt.updateAlignment();
-        ctrl.angle = 0;
-        ctrl.addComponent(Graphics);
-        this._ctrlLbl = this._makeLabel(ctrl, 0, 0, mw - 6, 12, new Color(224, 234, 248, 225));
-        ctrl.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+        // Left side panel slot 5: Hitbox Scanner toggle (Level & Ladder)
+        const scan = new Node('BtnHitboxScan');
+        scan.layer = this.node.layer;
+        this.node.addChild(scan);
+        scan.addComponent(UITransform).setContentSize(pillW, 34);
+        this._scanWidget = pinLeft(scan, safeTop + stepY * 4);
+        scan.angle = 0;
+        scan.addComponent(Graphics);
+        this._scanLbl = this._makeLabel(scan, 0, 0, pillW - 8, 12, new Color(216, 226, 240, 215));
+        scan.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
             e.propagationStopped = true;
-            const next = CoinController.toggleControlMode();
+            this._scannerOn = !this._scannerOn;
             Haptics.tap();
-            UITweens.punch(ctrl, 1.1, 0.12);
+            UITweens.punch(scan, 1.08, 0.12);
             this._refreshButtons();
             this.showInspector(
-                next === 'push' ? 'PUSH MODE · SWIPE' : 'PULL MODE · SLINGSHOT',
-                next === 'push'
-                    ? 'Swipe toward where you want the coin to go!'
-                    : 'Pull back like a slingshot to aim and launch.',
+                this._scannerOn ? 'HITBOX SCANNER · ON' : 'HITBOX SCANNER · OFF',
+                this._scannerOn
+                    ? 'Blueprint ruler active: exact colliders, touch dots & px clearance!'
+                    : (this._ladderMode
+                        ? 'Hidden. Tap SCAN anytime to inspect hitboxes and chain zones.'
+                        : 'Hidden. Switch to CAM: ZOOM or tap SCAN anytime to inspect hitboxes.'),
                 2.2,
             );
         }, this);
-        this._ctrlBtn = ctrl;
+        this._scanBtn = scan;
     }
 
     private _buildInspector(): void {
@@ -483,24 +459,24 @@ export class MechanicInteractHUD extends Component {
             this._camLbl.string = mode === 'dynamic' ? 'CAM: DYN' : mode === 'focus' ? 'CAM: ZOOM' : 'CAM: TOP';
             this._drawDarkPill(
                 this._camBtn.getComponent(Graphics),
-                88,
+                106,
                 36,
-                mode === 'focus' ? new Color(24, 56, 44, 196) : new Color(14, 18, 28, 192),
-                mode === 'focus' ? new Color(76, 214, 146, 150) : new Color(255, 255, 255, 42),
+                mode === 'focus' ? new Color(24, 56, 44, 217) : new Color(15, 15, 18, 217),
+                mode === 'focus' ? new Color(230, 168, 23, 180) : new Color(255, 255, 255, 26),
             );
-            this._camLbl.color = mode === 'focus' ? new Color(132, 242, 186, 240) : new Color(224, 234, 248, 232);
+            this._camLbl.color = mode === 'focus' ? new Color(230, 168, 23, 255) : new Color(232, 234, 237, 235);
         }
         if (this._scanLbl?.isValid && this._scanBtn?.isValid) {
             const on = this._scannerOn || (!this._ladderMode && mode === 'focus');
             this._scanLbl.string = on ? 'SCAN ✓' : 'SCAN';
             this._drawDarkPill(
                 this._scanBtn.getComponent(Graphics),
-                76,
-                32,
-                on ? new Color(24, 56, 44, 196) : new Color(14, 18, 28, 168),
-                on ? new Color(76, 214, 146, 150) : new Color(255, 255, 255, 36),
+                106,
+                34,
+                on ? new Color(24, 56, 44, 217) : new Color(15, 15, 18, 217),
+                on ? new Color(230, 168, 23, 180) : new Color(255, 255, 255, 26),
             );
-            this._scanLbl.color = on ? new Color(132, 242, 186, 240) : new Color(210, 220, 235, 195);
+            this._scanLbl.color = on ? new Color(230, 168, 23, 255) : new Color(210, 220, 235, 210);
         }
         if (this._boostLbl?.isValid && this._boostBtn?.isValid) {
             const ready = this._boostMeter >= this._boostNeed;
@@ -513,7 +489,7 @@ export class MechanicInteractHUD extends Component {
             op.opacity = this._boostActive || ready ? 255 : 210;
             this._drawDarkPill(
                 this._boostBtn.getComponent(Graphics),
-                102,
+                106,
                 36,
                 this._boostActive
                     ? new Color(24, 78, 56, 224)
@@ -534,12 +510,12 @@ export class MechanicInteractHUD extends Component {
             this._ctrlLbl.string = isPush ? 'PUSH ↗' : 'PULL ✓';
             this._drawDarkPill(
                 this._ctrlBtn.getComponent(Graphics),
-                78,
+                106,
                 36,
-                isPush ? new Color(24, 56, 44, 196) : new Color(14, 18, 28, 192),
-                isPush ? new Color(76, 214, 146, 150) : new Color(255, 255, 255, 42),
+                isPush ? new Color(36, 30, 16, 224) : new Color(15, 15, 18, 217),
+                isPush ? new Color(230, 168, 23, 195) : new Color(255, 255, 255, 26),
             );
-            this._ctrlLbl.color = isPush ? new Color(132, 242, 186, 240) : new Color(224, 234, 248, 232);
+            this._ctrlLbl.color = isPush ? new Color(230, 168, 23, 255) : new Color(232, 234, 237, 235);
         }
     }
 

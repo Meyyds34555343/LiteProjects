@@ -161,6 +161,30 @@ export class VaultProgress {
         return VaultProgress.getEquippedDef().colorIndex;
     }
 
+    /** Active perk: PEPE STRIKER (+18% Chain Strike radius per level). */
+    public static getChainRadiusMultiplier(): number {
+        const d = VaultProgress.load();
+        if (d.equippedId !== 'pepe') return 1.0;
+        const lv = d.levels.pepe ?? 1;
+        return 1.0 + lv * 0.18;
+    }
+
+    /** Active perk: DOGE BULLION (Heavy Impact mass/impulse multiplier). */
+    public static getHeavyImpactMultiplier(): number {
+        const d = VaultProgress.load();
+        if (d.equippedId !== 'doge') return 1.0;
+        const lv = d.levels.doge ?? 1;
+        return 1.0 + lv * 0.12;
+    }
+
+    /** Active perk: CAT RICOCHET (+20% Bank shot score bonus per level). */
+    public static getBankBonusMultiplier(): number {
+        const d = VaultProgress.load();
+        if (d.equippedId !== 'cat') return 1.0;
+        const lv = d.levels.cat ?? 1;
+        return 1.0 + lv * 0.20;
+    }
+
     public static completeOnboarding(): void {
         const d = VaultProgress.load();
         d.onboardDone = true;
@@ -233,7 +257,8 @@ export class VaultProgress {
         const def = VaultProgress.getEquippedDef();
         const lv = d.levels[def.id] ?? 1;
         const baseCdu = mode === 'ladder' ? 140 : 90;
-        const mult = (def.basePayoutPct + (lv - 1) * 15) / 100;
+        const perLevelPct = def.id === 'doge' ? 15 : (def.id === 'cat' && mode === 'ladder') ? 20 : 10;
+        const mult = (def.basePayoutPct + (lv - 1) * perLevelPct) / 100;
         const earnedCdu = Math.round(baseCdu * mult);
         const earnedShards = mode === 'ladder' ? 2 : 1;
 

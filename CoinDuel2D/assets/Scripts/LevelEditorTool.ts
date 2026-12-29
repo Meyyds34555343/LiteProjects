@@ -767,6 +767,8 @@ export class LevelEditorTool extends Component {
                 memeId: '',
                 ...emptySkin,
             };
+        } else if (item.type === 'crate' || item.type === 'ember_barrel' || item.type === 'crystal' || item.type === 'saw') {
+            return;
         } else {
             const behaviors = item.behaviors ?? [];
             const behavior = behaviors[0] ?? '';

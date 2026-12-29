@@ -1,7 +1,8 @@
 import { _decorator, Button, Color, Component, Label, Node, Tween, UITransform } from 'cc';
 import { I18n } from '../I18n';
 import { UITweens } from './UITweens';
-import { SketchDraw, SKETCH_RED } from './SketchDraw';
+import { DarkGlassDialog } from './DarkGlassDialog';
+import { FintechTheme } from './FintechTheme';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIFail')
@@ -67,10 +68,21 @@ export class UIFail extends Component {
         }
         if (this.btnRetry) this.btnRetry.active = true;
         this.node.active = true;
-        UITweens.showDim(this.node);
-        // Kid sketchbook page: paper card, red crayon ribbon, crayon buttons, ink labels.
-        SketchDraw.sketchifyResultBoard(this.node.getChildByName('Board'), SKETCH_RED, 420);
-        UITweens.panelIn(this.node.getChildByName('Board') ?? this.node);
+        UITweens.showDim(this.node, 170);
+        // Dark glass / slate defeat card: gold Retry, slate Back / Rank, no cartoon outlines.
+        const board = this.node.getChildByName('Board');
+        DarkGlassDialog.styleBoard(board, {
+            title: 'DEFEAT',
+            titleColor: FintechTheme.DANGER,
+            accent: new Color(248, 113, 113, 110),
+            primaryRe: /retry/i,
+        });
+        const bh = board?.getComponent(UITransform)?.height ?? 449;
+        // Back / Retry pills sit inside the card bottom; the full-width Rank pill keeps its own row.
+        for (const b of [this.btnHome, this.btnRetry]) {
+            if (b?.isValid) b.setPosition(b.position.x, -bh / 2 + 40, 0);
+        }
+        DarkGlassDialog.present(board ?? this.node);
         // 首次弹出时 node.active=true 才触发 onLoad，必须在激活后再覆盖默认按钮文案
         if (retryText) this.setRetryText(retryText);
         this._showStreakLost(opts?.streakLost ?? 0);
@@ -95,22 +107,20 @@ export class UIFail extends Component {
             node.addComponent(UITransform).setContentSize(420, 30);
             const lbl = node.addComponent(Label);
             lbl.useSystemFont = true;
-            lbl.fontSize = 18;
-            lbl.lineHeight = 24;
+            lbl.fontFamily = FintechTheme.SANS;
+            lbl.fontSize = 16;
+            lbl.lineHeight = 22;
             lbl.isBold = true;
             lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
             lbl.overflow = Label.Overflow.SHRINK;
-            lbl.color = new Color(200, 160, 255, 255);
-            lbl.enableOutline = true;
-            lbl.outlineColor = new Color(20, 22, 30, 230);
-            lbl.outlineWidth = 2;
+            lbl.color = new Color(190, 140, 255, 255);
         }
         node.getComponent(Label)!.string = '🎁 ' + (winsLeft <= 1
             ? I18n.t('win_pity_next')
             : I18n.t('win_pity_left', { n: winsLeft }));
-        // Below the button row (buttons hang ~40px under the board edge), same band as UIWin's payoff.
+        // Under the card, same band as UIWin's payoff.
         const h = board.getComponent(UITransform)?.height ?? 307;
-        node.setPosition(0, -h / 2 - 72, 0);
+        node.setPosition(0, -h / 2 - 28, 0);
         node.active = true;
     }
 
@@ -130,21 +140,19 @@ export class UIFail extends Component {
             node.addComponent(UITransform);
             const lbl = node.addComponent(Label);
             lbl.useSystemFont = true;
-            lbl.fontSize = 24;
-            lbl.lineHeight = 30;
+            lbl.fontFamily = FintechTheme.SANS;
+            lbl.fontSize = 20;
+            lbl.lineHeight = 26;
             lbl.isBold = true;
             lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-            lbl.color = new Color(255, 120, 110, 255);
-            lbl.enableOutline = true;
-            lbl.outlineColor = new Color(20, 22, 30, 230);
-            lbl.outlineWidth = 3;
+            lbl.color = FintechTheme.DANGER;
         }
         node.getComponent(Label)!.string = '💔 ' + I18n.t('fail_streak_lost', { n: lost });
         const head = board.getChildByName('head');
         const headTop = head
             ? head.position.y + (head.getComponent(UITransform)?.height ?? 0) / 2
             : (board.getComponent(UITransform)?.height ?? 400) / 2;
-        node.setPosition(0, headTop + 22, 0);
+        node.setPosition(0, headTop + 40, 0);
         node.active = true;
         Tween.stopAllByTarget(node);
         node.setScale(0, 0, 1);

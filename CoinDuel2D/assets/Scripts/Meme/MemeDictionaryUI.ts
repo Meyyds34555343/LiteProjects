@@ -33,7 +33,7 @@ import { SoundManager } from '../SoundManager';
 import { I18n } from '../I18n';
 import { UITweens } from '../UI/UITweens';
 import { JuiceKit } from '../UI/JuiceKit';
-import { SketchDraw, SKETCH_INK, SKETCH_PAPER } from '../UI/SketchDraw';
+import { FintechTheme } from '../UI/FintechTheme';
 
 const { ccclass, property } = _decorator;
 
@@ -46,21 +46,26 @@ const { ccclass, property } = _decorator;
  * "kid handwriting" face, Chalkboard and Segoe Print look better where they
  * exist.
  */
-const HAND_FONT = '"Chalkboard SE", "Comic Sans MS", "Segoe Print", "Bradley Hand", cursive';
+// Landscape fintech DARK restyle: the book keeps its two-page layout but is drawn as flat
+// dark-glass slate cards (FintechTheme tokens). This is the reference style for every modal.
+const HAND_FONT = FintechTheme.SANS;
 
 // ---------------------------------------------------------------- palette
-const PAPER = new Color(243, 237, 226, 255);
-const PAPER_EDGE = new Color(216, 203, 178, 255);
-/** Darker than the page: an unfilled socket recedes into the paper. */
-const HOLE_FILL = new Color(201, 185, 155, 255);
-const HOLE_SHADOW = new Color(168, 151, 120, 255);
-const INK = new Color(42, 47, 61, 255);
-const INK_SOFT = new Color(139, 127, 102, 255);
-const GOLD = new Color(232, 178, 60, 255);
-const GOLD_PALE = new Color(255, 240, 196, 255);
-const RED_TAG = new Color(217, 86, 79, 255);
-const SLATE = new Color(21, 24, 33, 255);
-const BEVEL = new Color(38, 43, 56, 255);
+const PAPER = FintechTheme.CARD;                       // page / card #151A22
+const PAPER_EDGE = FintechTheme.RAISED;                // raised slate #1B212B
+/** Darker than the card: an unfilled socket recedes into the page. */
+const HOLE_FILL = new Color(13, 16, 21, 255);
+const HOLE_SHADOW = new Color(17, 21, 28, 255);
+const INK = FintechTheme.TEXT;                         // #E8EAED
+const INK_SOFT = FintechTheme.MUTED;                   // #8B93A1
+/** Dark text on gold / bright fills. */
+const INK_DARK = FintechTheme.INK_ON_GOLD;
+const BORDER = FintechTheme.BORDER;
+const GOLD = FintechTheme.GOLD;
+const GOLD_PALE = new Color(230, 168, 23, 90);
+const RED_TAG = FintechTheme.DANGER;
+const SLATE = FintechTheme.BG;
+const BEVEL = FintechTheme.RAISED;
 
 const RARITY_COLOR: Record<MemeRarity, Color> = {
     Common: new Color(150, 158, 176, 255),
@@ -73,7 +78,7 @@ const RARITY_COLOR: Record<MemeRarity, Color> = {
 const MYSTERY_TEASERS = 3;
 
 /** Locked-slot silhouette: flat ink at ~60% so the shape reads but nothing else does. */
-const SILHOUETTE_INK = new Color(42, 47, 61, 150);
+const SILHOUETTE_INK = new Color(139, 147, 161, 110);
 
 const COLUMNS = 3;
 const ROWS_PER_PAGE = 4;
@@ -103,39 +108,28 @@ function nameSeed(node: Node, salt = 0): number {
     return h % 9973;
 }
 
+/** Ink / soft-ink strokes become the 1px light hairline border; accent strokes keep their colour. */
+function flatStroke(stroke: Color | null, w: number): { c: Color; w: number } | null {
+    if (!stroke || w <= 0) return null;
+    if (stroke === INK || stroke === INK_SOFT || stroke === PAPER || stroke === PAPER_EDGE) return { c: BORDER, w: 1 };
+    return { c: stroke, w: Math.min(w, 3) };
+}
+
 function disc(node: Node, d: number, fill: Color | null, stroke: Color | null, w = 0): Graphics {
     const g = gfx(node);
     g.clear();
     const r = d / 2;
-    const seed = nameSeed(node, Math.round(d));
     if (fill) {
-        SketchDraw.circle(g, 0, 0, r, fill, seed);
+        g.fillColor = fill;
+        g.circle(0, 0, r);
+        g.fill();
     }
-    if (stroke && w > 0) {
-        // Wobbly double-traced pencil ring
-        const segs = 18;
-        let s = (seed * 9301 + 49297) % 233280;
-        const rand = () => {
-            s = (s * 9301 + 49297) % 233280;
-            return s / 233280;
-        };
-        g.strokeColor = stroke;
-        g.lineWidth = Math.max(1.8, w);
-        for (let pass = 0; pass < 2; pass++) {
-            if (pass === 1) {
-                g.strokeColor = new Color(stroke.r, stroke.g, stroke.b, Math.round(stroke.a * 0.55));
-                g.lineWidth = Math.max(1.2, w * 0.65);
-            }
-            for (let i = 0; i <= segs + 1; i++) {
-                const a = (i / segs) * Math.PI * 2;
-                const rr = r * (0.96 + rand() * 0.08);
-                const px = Math.cos(a) * rr;
-                const py = Math.sin(a) * rr;
-                if (i === 0) g.moveTo(px, py);
-                else g.lineTo(px, py);
-            }
-            g.stroke();
-        }
+    const s = flatStroke(stroke, w);
+    if (s) {
+        g.strokeColor = s.c;
+        g.lineWidth = s.w;
+        g.circle(0, 0, r - s.w / 2);
+        g.stroke();
     }
     return g;
 }
@@ -148,37 +142,20 @@ function panel(
     g.clear();
     const x = -w / 2;
     const y = -h / 2;
-
-    // Keep fullscreen translucent dark dimmers plain so they don't scribble over the screen
-    const isBackdropDim = !!fill && fill.a < 215 && fill.r < 65 && fill.g < 65 && fill.b < 65 && !stroke;
-    if (isBackdropDim || w < 10 || h < 10) {
-        if (fill) {
-            g.fillColor = fill;
-            g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
-            g.fill();
-        }
-        if (stroke && sw > 0) {
-            g.strokeColor = stroke;
-            g.lineWidth = sw;
-            g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
-            g.stroke();
-        }
-        node.getComponent(UITransform)?.setContentSize(w, h);
-        return g;
+    const rr = Math.min(r, w / 2, h / 2);
+    // Flat dark-glass slate: solid fill + 1px light border (no crayon scribbles, no thick ink).
+    if (fill) {
+        g.fillColor = fill;
+        g.roundRect(x, y, w, h, rr);
+        g.fill();
     }
-
-    const seed = nameSeed(node, Math.round(w + h));
-    const baseColor = fill ?? SKETCH_PAPER;
-    const isLightPaper = baseColor.r > 220 && baseColor.g > 210 && baseColor.b > 190;
-    const isDarkSlate = baseColor.r < 55 && baseColor.g < 55 && baseColor.b < 65;
-
-    SketchDraw.box(g, x, y, w, h, baseColor, seed, {
-        paperBase: isLightPaper,
-        scribbleDensity: isLightPaper ? 24 : (isDarkSlate ? 16 : 10),
-        inkWidth: sw > 0 ? Math.max(2.0, sw) : 2.2,
-        wobble: Math.min(2.6, Math.max(1.2, Math.min(w, h) * 0.03)),
-    });
-
+    const s = flatStroke(stroke, sw);
+    if (s) {
+        g.strokeColor = s.c;
+        g.lineWidth = s.w;
+        g.roundRect(x + s.w / 2, y + s.w / 2, w - s.w, h - s.w, rr);
+        g.stroke();
+    }
     node.getComponent(UITransform)?.setContentSize(w, h);
     return g;
 }
@@ -249,7 +226,13 @@ export class MemeDictionaryUI extends Component {
     private _lastPreviewAt = 0;
 
     // ------------------------------------------------------------------ life
+    /** Set by MemeCodexHost right before addComponent: width reserved for the left nav rail. */
+    public static pendingLeftInset = 0;
+    private _inset = 0;
+
     onLoad(): void {
+        this._inset = MemeDictionaryUI.pendingLeftInset;
+        MemeDictionaryUI.pendingLeftInset = 0;
         this._build();
     }
 
@@ -279,11 +262,10 @@ export class MemeDictionaryUI extends Component {
         // entrance.
         Tween.stopAllByTarget(this.node);
         this.node.setScale(1, 1, 1);
-        this.node.setPosition(0, 0, 0);
-        // Binder entrance: the whole book slides up with a spring, then the
+        this.node.setPosition(this._inset / 2, 0, 0);
+        // Modal switch: 250ms crossfade + 12px slide (same helper as every menu tab), then the
         // coin slots pop in one after another (see _staggerSlots).
-        const size = view.getVisibleSize();
-        UITweens.slideUpIn(this.node, size.height * 0.6, 0.26);
+        UITweens.panelSwap(null, this.node);
         UITweens.sfx('tick');
         this._staggerOnRefresh = true;
         this.refresh();
@@ -296,7 +278,7 @@ export class MemeDictionaryUI extends Component {
         // The shrink is cosmetic; closing must NOT depend on a tween callback
         // (a re-open or scene change can kill the tween mid-flight). The
         // scheduleOnce fires on the component scheduler no matter what.
-        UITweens.popOut(node, () => { this._finishHide(); });
+        UITweens.panelSwap(node, null);
         this.unschedule(this._finishHide);
         this.scheduleOnce(this._finishHide, 0.22);
     };
@@ -307,6 +289,7 @@ export class MemeDictionaryUI extends Component {
         if (!node?.isValid) return;
         node.active = false;
         node.setScale(1, 1, 1);          // clean state for the next open
+        node.setPosition(this._inset / 2, 0, 0);
         Tween.stopAllByTarget(node);
     }
 
@@ -330,15 +313,17 @@ export class MemeDictionaryUI extends Component {
 
     // --------------------------------------------------------------- build
     private _build(): void {
-        const size = view.getVisibleSize();
+        const vis = view.getVisibleSize();
+        // Lay out only in the area right of the nav rail (when hosted beside it).
+        const size = { width: Math.max(320, vis.width - this._inset), height: vis.height };
         const root = this.node;
         root.getComponent(UITransform) ?? root.addComponent(UITransform);
         root.getComponent(UITransform)!.setContentSize(size.width, size.height);
 
-        // --- slate background ---------------------------------------------
+        // --- obsidian background (exact size so the nav rail stays visible) --
         if (!this._backdrop) {
             const bg = this._child(root, 'Backdrop');
-            panel(bg, size.width * 2, size.height * 2, 0, SLATE, null);
+            panel(bg, size.width, size.height, 0, SLATE, null);
             bg.setSiblingIndex(0);
             this._backdrop = bg;
         }
@@ -364,12 +349,10 @@ export class MemeDictionaryUI extends Component {
 
         if (!this._leftPage) {
             const p = this._child(root, 'LeftPage');
-            panel(p, pageW, pageH, 8, PAPER, PAPER_EDGE, 2);
+            panel(p, pageW, pageH, 16, PAPER, PAPER_EDGE, 1);
             p.setPosition(leftX, pageCenterY, 0);
             this._leftPage = p;
 
-            const seam = this._child(p, 'Stitch');
-            panel(seam, pageW - 22, pageH - 22, 6, null, INK_SOFT, 2);
             this._grid = this._child(p, 'Grid');
 
             const titleSize = Math.max(16, Math.round(Math.min(pageH * 0.042, pageW * 0.046)));
@@ -377,15 +360,15 @@ export class MemeDictionaryUI extends Component {
             this._header.string = 'MEME DICTIONARY';
             this._header.isBold = true;
             this._header.node.setPosition(-pageW / 2 + pad, pageH / 2 - pageH * 0.068, 0);
-            this._header.node.angle = -0.8;
 
             const chipW = Math.round(pageW * 0.20);
             const chipH = Math.round(pageH * 0.055);
             const chip = this._child(p, 'Counter');
-            panel(chip, chipW, chipH, 8, PAPER, INK, 2);
+            panel(chip, chipW, chipH, chipH / 2, FintechTheme.GOLD_SOFT, GOLD, 1);
             chip.setPosition(pageW / 2 - pad - chipW / 2, pageH / 2 - pageH * 0.068, 0);
-            this._counter = this._label(chip, 'Text', Math.max(12, Math.round(chipH * 0.42)), INK, 'center');
+            this._counter = this._label(chip, 'Text', Math.max(12, Math.round(chipH * 0.42)), GOLD, 'center');
             this._counter.isBold = true;
+            this._counter.fontFamily = FintechTheme.MONO;
 
             this._buildFilters(p, pageW, pageH, pad);
 
@@ -401,13 +384,10 @@ export class MemeDictionaryUI extends Component {
 
         if (!this._rightPage) {
             const p = this._child(root, 'RightPage');
-            panel(p, pageW, pageH, 8, PAPER, PAPER_EDGE, 2);
+            panel(p, pageW, pageH, 16, PAPER, PAPER_EDGE, 1);
             p.setPosition(rightX, pageCenterY, 0);
             this._rightPage = p;
-            const seam = this._child(p, 'Stitch');
-            panel(seam, pageW - 22, pageH - 22, 6, null, INK_SOFT, 2);
             this._buildRightPage(p, pageW, pageH);
-            this._buildIndexTabs(p, pageW, pageH);
         }
 
         this._buildBottomBar(root, layout);
@@ -432,20 +412,17 @@ export class MemeDictionaryUI extends Component {
         const artSize = artOuter - 16;
         cursor -= artOuter / 2;
         const artFrame = this._child(page, 'ArtFrame');
-        panel(artFrame, artOuter, artOuter, 6, new Color(236, 230, 216, 255), INK, 3);
+        panel(artFrame, artOuter, artOuter, 14, HOLE_FILL, BORDER, 1);
         artFrame.setPosition(0, cursor, 0);
-        artFrame.angle = -0.6;
 
         const tapeW = Math.round(artSize * 0.34);
         const tapeH = Math.round(Math.max(10, artSize * 0.11));
         const tapeA = this._child(artFrame, 'TapeA');
-        panel(tapeA, tapeW, tapeH, 2, new Color(232, 224, 200, 235), null);
-        tapeA.setPosition(-artSize * 0.42, artSize * 0.46, 0);
-        tapeA.angle = -34;
+        tapeA.getComponent(UITransform)!.setContentSize(tapeW, tapeH);
+        tapeA.active = false;
         const tapeB = this._child(artFrame, 'TapeB');
-        panel(tapeB, tapeW, tapeH, 2, new Color(232, 224, 200, 235), null);
-        tapeB.setPosition(artSize * 0.40, -artSize * 0.46, 0);
-        tapeB.angle = 20;
+        tapeB.getComponent(UITransform)!.setContentSize(tapeW, tapeH);
+        tapeB.active = false;
 
         this._artNode = this._child(artFrame, 'Art');
         this._artNode.getComponent(UITransform)!.setContentSize(artSize, artSize);
@@ -456,10 +433,9 @@ export class MemeDictionaryUI extends Component {
 
         const badgeD = Math.round(artSize * 0.30);
         const badge = this._child(artFrame, 'NewBadge');
-        disc(badge, badgeD, RED_TAG, INK, 2);
+        disc(badge, badgeD, RED_TAG, null, 0);
         badge.setPosition(artSize * 0.40, artSize * 0.40, 0);
-        badge.angle = -8;
-        const badgeText = this._label(badge, 'Text', Math.max(10, Math.round(badgeD * 0.28)), PAPER, 'center');
+        const badgeText = this._label(badge, 'Text', Math.max(10, Math.round(badgeD * 0.28)), INK_DARK, 'center');
         badgeText.string = 'NEW!';
         badgeText.isBold = true;
         this._newBadge = badge;
@@ -473,14 +449,13 @@ export class MemeDictionaryUI extends Component {
         this._nameLabel.node.setPosition(-w / 2 + pad, rowY, 0);
         this._nameLabel.node.getComponent(UITransform)!.setContentSize(innerW - Math.round(w * 0.28), nameSize + 8);
         this._nameLabel.overflow = Label.Overflow.SHRINK;
-        this._nameLabel.node.angle = -0.6;
 
         const tagW = Math.round(w * 0.20);
         const tagH = Math.round(h * 0.048);
         this._rarityTag = this._child(page, 'RarityTag');
-        panel(this._rarityTag, tagW, tagH, 6, RARITY_COLOR.Common, INK, 2);
+        panel(this._rarityTag, tagW, tagH, tagH / 2, RARITY_COLOR.Common, null, 0);
         this._rarityTag.setPosition(w / 2 - pad - tagW / 2, rowY, 0);
-        this._rarityLabel = this._label(this._rarityTag, 'Text', Math.max(11, Math.round(tagH * 0.42)), INK, 'center');
+        this._rarityLabel = this._label(this._rarityTag, 'Text', Math.max(11, Math.round(tagH * 0.42)), INK_DARK, 'center');
         this._rarityLabel.isBold = true;
         this._rarityLabel.node.setPosition(0, 0, 0);
         cursor = rowY - Math.round(h * 0.042);
@@ -496,7 +471,7 @@ export class MemeDictionaryUI extends Component {
         const pillH = Math.max(22, Math.round(h * 0.046));
         const pillW = Math.round(w * 0.40);
         const pill = this._child(page, 'PowerPill');
-        panel(pill, pillW, pillH, pillH / 2, new Color(214, 226, 238, 255), INK, 2);
+        panel(pill, pillW, pillH, pillH / 2, PAPER_EDGE, INK, 1);
         pill.setPosition(-w / 2 + pad + pillW / 2, cursor - pillH / 2, 0);
         this._powerLabel = this._label(pill, 'Text', Math.max(12, Math.round(pillH * 0.42)), INK, 'center');
         this._powerLabel.node.setPosition(0, 0, 0);
@@ -506,9 +481,9 @@ export class MemeDictionaryUI extends Component {
         // --- equip pill (right of the power pill, same row) ---------------
         const equipW = Math.round(w * 0.34);
         const equip = this._child(page, 'EquipPill');
-        panel(equip, equipW, pillH, pillH / 2, GOLD, INK, 2);
+        panel(equip, equipW, pillH, pillH / 2, GOLD, null, 0);
         equip.setPosition(w / 2 - pad - equipW / 2, cursor - pillH / 2, 0);
-        this._equipLabel = this._label(equip, 'Text', Math.max(12, Math.round(pillH * 0.42)), INK, 'center');
+        this._equipLabel = this._label(equip, 'Text', Math.max(12, Math.round(pillH * 0.42)), INK_DARK, 'center');
         this._equipLabel.isBold = true;
         this._equipLabel.node.setPosition(0, 0, 0);
         this._equipLabel.overflow = Label.Overflow.SHRINK;
@@ -523,7 +498,7 @@ export class MemeDictionaryUI extends Component {
         // --- play sound ----------------------------------------------------
         const playH = Math.max(36, Math.round(h * 0.068));
         const play = this._child(page, 'PlayButton');
-        panel(play, innerW, playH, 10, new Color(242, 160, 48, 255), INK, 3);
+        panel(play, innerW, playH, playH / 2, GOLD, null, 0);
         play.setPosition(0, cursor - playH / 2, 0);
         this._playButton = play;
 
@@ -531,7 +506,7 @@ export class MemeDictionaryUI extends Component {
         speakerIcon(speaker, playH * 0.62);
         speaker.setPosition(-innerW / 2 + playH * 0.55, 0, 0);
 
-        this._playLabel = this._label(play, 'Text', Math.max(14, Math.round(playH * 0.38)), new Color(58, 36, 8, 255), 'center');
+        this._playLabel = this._label(play, 'Text', Math.max(14, Math.round(playH * 0.38)), INK_DARK, 'center');
         this._playLabel.isBold = true;
         this._playLabel.node.setPosition(0, 0, 0);
         this._playLabel.string = 'PLAY SOUND';
@@ -539,9 +514,10 @@ export class MemeDictionaryUI extends Component {
         const chipW = Math.round(playH * 1.35);
         const chipH = Math.round(playH * 0.55);
         const dur = this._child(play, 'Duration');
-        panel(dur, chipW, chipH, 6, new Color(255, 244, 214, 255), INK, 2);
+        panel(dur, chipW, chipH, chipH / 2, new Color(13, 16, 21, 60), null, 0);
         dur.setPosition(innerW / 2 - chipW / 2 - playH * 0.22, 0, 0);
-        const durLabel = this._label(dur, 'Text', Math.max(11, Math.round(chipH * 0.46)), INK, 'center');
+        const durLabel = this._label(dur, 'Text', Math.max(11, Math.round(chipH * 0.46)), INK_DARK, 'center');
+        durLabel.fontFamily = FintechTheme.MONO;
         durLabel.string = '0:03';
         durLabel.node.setPosition(0, 0, 0);
 
@@ -559,31 +535,31 @@ export class MemeDictionaryUI extends Component {
         // PLAY SOUND, with paper space beneath it — not a box stretched to
         // the bottom of the page. ~19% of the page fits the ORIGIN title,
         // two lines of lore and the unlock line.
-        const bottom = -h / 2 + Math.round(h * 0.075);
-        const loreH = Math.min(Math.max(92, cursor - bottom), Math.round(h * 0.19));
+        const bottom = -h / 2 + Math.round(h * 0.068);
+        const loreH = Math.min(Math.max(104, cursor - bottom), Math.round(h * 0.28));
         const loreCy = cursor - loreH / 2;
         const loreBox = this._child(page, 'LoreBox');
-        panel(loreBox, innerW, loreH, 8, new Color(235, 225, 206, 255), INK, 2);
+        panel(loreBox, innerW, loreH, 12, HOLE_FILL, BORDER, 1);
         loreBox.setPosition(0, loreCy, 0);
         this._loreBox = loreBox;
 
         const originTag = this._child(loreBox, 'OriginTag');
-        panel(originTag, 86, 18, 4, new Color(235, 225, 206, 255), null);
+        panel(originTag, 86, 18, 9, PAPER, BORDER, 1);
         originTag.setPosition(0, loreH / 2, 0);
         const loreTitle = this._label(originTag, 'Title', 12, INK_SOFT, 'center');
         loreTitle.string = 'ORIGIN';
         loreTitle.isBold = true;
         loreTitle.node.setPosition(0, 0, 0);
 
-        this._loreLabel = this._label(loreBox, 'Lore', Math.max(13, Math.round(h * 0.026)), INK, 'left');
+        this._loreLabel = this._label(loreBox, 'Lore', Math.max(12, Math.round(h * 0.023)), INK, 'left');
         this._loreLabel.verticalAlign = Label.VerticalAlign.TOP;
         this._loreLabel.enableWrapText = true;
-        this._loreLabel.overflow = Label.Overflow.CLAMP;
+        this._loreLabel.overflow = Label.Overflow.SHRINK;
         const loreTextW = innerW - 28;
-        this._loreLabel.node.getComponent(UITransform)!.setContentSize(loreTextW, Math.max(40, loreH - 58));
-        // Anchor top-left so the text grows downward inside the box.
+        this._loreLabel.node.getComponent(UITransform)!.setContentSize(loreTextW, Math.max(54, loreH - 44));
+        // Anchor top-left so the text grows downward inside the box without clipping.
         this._loreLabel.node.getComponent(UITransform)!.setAnchorPoint(0, 1);
-        this._loreLabel.node.setPosition(-innerW / 2 + 14, loreH / 2 - 22, 0);
+        this._loreLabel.node.setPosition(-innerW / 2 + 14, loreH / 2 - 18, 0);
 
         this._unlockLabel = this._label(loreBox, 'Unlock', Math.max(11, Math.round(h * 0.022)), INK_SOFT, 'left');
         this._unlockLabel.node.setPosition(-innerW / 2 + 14, -loreH / 2 + 16, 0);
@@ -632,7 +608,7 @@ export class MemeDictionaryUI extends Component {
         for (const spec of specs) {
             const fw = Math.round(w * spec.frac);
             const pill = this._child(page, 'Filter_' + spec.key);
-            panel(pill, fw, fH, 5, PAPER, INK, 2);
+            panel(pill, fw, fH, fH / 2, PAPER_EDGE, INK, 1);
             pill.setPosition(x + fw / 2, y, 0);
             const label = this._label(pill, 'Text', font, INK, 'center');
             label.string = spec.text;
@@ -665,8 +641,8 @@ export class MemeDictionaryUI extends Component {
         for (const f of this._filterBtns) {
             const t = f.node.getComponent(UITransform)!;
             const on = f.key === this._filter;
-            panel(f.node, t.width, t.height, 5, on ? INK : PAPER, INK, 2);
-            f.label.color = on ? PAPER : INK;
+            panel(f.node, t.width, t.height, t.height / 2, on ? GOLD : PAPER_EDGE, on ? null : INK, on ? 0 : 1);
+            f.label.color = on ? INK_DARK : INK_SOFT;
         }
     }
 
@@ -714,9 +690,9 @@ export class MemeDictionaryUI extends Component {
             name: string, x: number, bw: number, face: Color, ink: Color, text: string,
         ) => {
             const btn = this._child(root, name);
-            panel(btn, bw, BTN_H, 12, face, INK, 3);
+            panel(btn, bw, BTN_H, BTN_H / 2, face, face === GOLD ? null : INK, face === GOLD ? 0 : 1);
             btn.setPosition(x, y, 0);
-            centreLabel(btn, text, 19, ink);
+            centreLabel(btn, text, 17, ink).isBold = true;
             const b = btn.getComponent(Button) ?? btn.addComponent(Button);
             b.transition = Button.Transition.SCALE;
             b.zoomScale = 0.94;
@@ -726,7 +702,7 @@ export class MemeDictionaryUI extends Component {
         // BACK — bottom left.
         if (!root.getChildByName('ButtonBack')) {
             const back = mkButton('ButtonBack', -w / 2 + MARGIN + BTN_W / 2, BTN_W + 12,
-                BEVEL, PAPER, '▶  ' + I18n.t('codex_back'));
+                BEVEL, INK, '‹  ' + I18n.t('codex_back'));
             back.on(Button.EventType.CLICK, () => {
                 UITweens.squashStretch(back);
                 this.hide();
@@ -740,7 +716,7 @@ export class MemeDictionaryUI extends Component {
 
         if (!root.getChildByName('ButtonNext')) {
             const next = mkButton('ButtonNext', nextX, BTN_W,
-                new Color(92, 158, 106, 255), PAPER, 'NEXT ›');
+                GOLD, INK_DARK, 'NEXT ›');
             next.on(Button.EventType.CLICK, () => {
                 UITweens.squashStretch(next);
                 this.turnPage(1);
@@ -1009,13 +985,12 @@ export class MemeDictionaryUI extends Component {
         return i < 0 ? 0 : i + 1;
     }
 
-    /** Deterministic per-id tilt and scale, ±5deg / 0.96–1.04. */
+    /** Deterministic per-id scale (0.98–1.02). Clean fintech grid: no hand-placed tilt. */
     private _jitterFor(id: string): { angle: number; scale: number } {
         let h = 0;
         for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-        const a = ((h % 1000) / 1000) * 2 - 1;
         const b = (((h >>> 10) % 1000) / 1000) * 2 - 1;
-        return { angle: a * 5, scale: 0.96 + ((b + 1) / 2) * 0.08 };
+        return { angle: 0, scale: 0.98 + ((b + 1) / 2) * 0.04 };
     }
 
     /** Toggle a slot between collected and empty. */
@@ -1040,7 +1015,7 @@ export class MemeDictionaryUI extends Component {
             const slot = card.node.getComponent(UITransform)?.width ?? 64;
             const dotD = Math.max(10, Math.round(slot * 0.18));
             const dot = existingDot ?? this._child(card.node, 'NewDot');
-            disc(dot, dotD, RED_TAG, PAPER, 2);
+            disc(dot, dotD, RED_TAG, SLATE, 2);
             dot.setPosition(slot * 0.34, slot * 0.34, 0);
             dot.active = true;
             dot.setSiblingIndex(card.node.children.length - 1);
@@ -1101,12 +1076,12 @@ export class MemeDictionaryUI extends Component {
         if (!rarity) return;
         const d = slotNode.getComponent(UITransform)?.width ?? 64;
         const c = RARITY_COLOR[rarity] ?? RARITY_COLOR.Common;
-        g.strokeColor = INK;
+        g.strokeColor = BORDER;
         g.lineWidth = 1;
         g.circle(0, 0, d / 2 + 1);
         g.stroke();
         g.strokeColor = c;
-        g.lineWidth = 3.5;
+        g.lineWidth = 2.5;
         g.circle(0, 0, d / 2 - 2);
         g.stroke();
         if (rarity === 'Mythic' || rarity === 'Epic') {
@@ -1146,11 +1121,11 @@ export class MemeDictionaryUI extends Component {
         if (this._rarityTag) {
             this._rarityTag.active = true;
             const t = this._rarityTag.getComponent(UITransform)!;
-            panel(this._rarityTag, t.width, t.height, 6, unknown ? PAPER_EDGE : tint, INK, 2);
+            panel(this._rarityTag, t.width, t.height, t.height / 2, unknown ? PAPER_EDGE : tint, null, 0);
         }
         if (this._rarityLabel) {
             this._rarityLabel.string = unknown ? '???' : meme.rarity.toUpperCase();
-            this._rarityLabel.color = INK;
+            this._rarityLabel.color = unknown ? INK_SOFT : INK_DARK;
         }
 
         if (this._loreLabel) {
@@ -1205,8 +1180,8 @@ export class MemeDictionaryUI extends Component {
         }
         if (this._playLabel) {
             this._playLabel.color = owned
-                ? new Color(58, 36, 8, 255)
-                : new Color(140, 120, 96, 255);
+                ? INK_DARK
+                : new Color(13, 16, 21, 120);
         }
 
         // ORIGIN card unfolds vertically every time a coin is selected.
@@ -1238,9 +1213,9 @@ export class MemeDictionaryUI extends Component {
         const on = MemeCollectionManager.equippedId === meme.id
             || (!MemeCollectionManager.equippedId && meme.unlockCondition === 'starter');
         const t = pill.getComponent(UITransform)!;
-        panel(pill, t.width, t.height, t.height / 2, on ? new Color(110, 168, 104, 255) : GOLD, INK, 2);
+        panel(pill, t.width, t.height, t.height / 2, on ? FintechTheme.SUCCESS : GOLD, null, 0);
         this._equipLabel.string = on ? I18n.t('dict_equipped') : I18n.t('dict_equip');
-        this._equipLabel.color = on ? PAPER : new Color(58, 36, 8, 255);
+        this._equipLabel.color = INK_DARK;
     }
 
     private _onEquipTap(): void {
@@ -1290,9 +1265,9 @@ export class MemeDictionaryUI extends Component {
         const ring = this._ring!;
         const size = card.node.getComponent(UITransform)!.width + 14;
         ring.getComponent(UITransform)!.setContentSize(size, size);
-        disc(ring, size, null, GOLD, 6);
+        disc(ring, size, null, GOLD, 2.5);
         const inner = this._child(ring, 'Inner');
-        disc(inner, size - 10, null, GOLD_PALE, 2);
+        disc(inner, size - 10, null, GOLD_PALE, 1.5);
 
         // Sit just behind the slot, not over it.
         const parent = card.node.parent!;
@@ -1309,14 +1284,14 @@ export class MemeDictionaryUI extends Component {
         const tag = this._child(this._grid!, 'GridNew');
         const tw = Math.round(size * 0.38);
         const th = Math.round(size * 0.16);
-        panel(tag, tw, th, 4, RED_TAG, INK, 2);
+        panel(tag, tw, th, th / 2, RED_TAG, null, 0);
         tag.setPosition(
             card.node.position.x + size * 0.22,
             card.node.position.y + size * 0.30,
             0,
         );
-        tag.angle = -12;
-        const tagText = this._label(tag, 'Text', Math.max(9, Math.round(th * 0.52)), PAPER, 'center');
+        tag.angle = 0;
+        const tagText = this._label(tag, 'Text', Math.max(9, Math.round(th * 0.52)), INK_DARK, 'center');
         tagText.string = 'NEW';
         tagText.isBold = true;
         tagText.node.setPosition(0, 0, 0);

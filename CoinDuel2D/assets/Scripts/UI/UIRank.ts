@@ -2,6 +2,7 @@ import { _decorator, Button, Component, Node } from 'cc';
 import { LeaderboardEntry } from '../Leaderboard';
 import { UIRankItem } from './UIRankItem';
 import { UITweens } from './UITweens';
+import { DarkGlassDialog } from './DarkGlassDialog';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIRank')
@@ -31,8 +32,10 @@ export class UIRank extends Component {
         // Stacked on top of Fail: raise it and dim Fail so only one panel reads as live.
         const parent = this.node.parent;
         if (parent) this.node.setSiblingIndex(parent.children.length - 1);
-        UITweens.showDim(this.node, 120);
-        UITweens.panelIn(this.node.getChildByName('Board') ?? this.node);
+        UITweens.showDim(this.node, 150);
+        const board = this.node.getChildByName('Board');
+        DarkGlassDialog.styleBoard(board, { primaryRe: /^$/, deepLabels: true });
+        DarkGlassDialog.present(board ?? this.node);
         for (let i = 0; i < this.rankItems.length; i++) {
             const item = this.rankItems[i];
             if (!item) continue;

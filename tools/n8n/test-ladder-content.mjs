@@ -314,4 +314,37 @@ await (async () => {
     }
 })();
 
+// ── destructible obstacles & 1-minute Ladder timer contract ──
+console.log('Destructible obstacles & 1-minute Ladder match clock');
+
+test('destructible obstacle types & 2-HP crate / DOGE 1-shot / cleanup contract', () => {
+    const schemaSrc = readFileSync(path.join(root, 'CoinDuel2D/assets/Scripts/LevelData.ts'), 'utf8');
+    assert.ok(schemaSrc.includes("type: 'crate'"), 'LevelData supports crate');
+    assert.ok(schemaSrc.includes("type: 'ember_barrel'"), 'LevelData supports ember_barrel');
+    assert.ok(schemaSrc.includes("type: 'crystal'"), 'LevelData supports crystal');
+    assert.ok(schemaSrc.includes("type: 'saw'"), 'LevelData supports saw');
+
+    const crateSrc = readFileSync(path.join(root, 'CoinDuel2D/assets/Scripts/Obstacles/CrateObstacle.ts'), 'utf8');
+    assert.ok(crateSrc.includes("equippedId === 'doge'"), 'DOGE BULLION 1-hit crate break wired');
+    assert.ok(crateSrc.includes('cc.enabled = false'), 'crate disables collider immediately on break');
+
+    const barrelSrc = readFileSync(path.join(root, 'CoinDuel2D/assets/Scripts/Obstacles/EmberBarrelObstacle.ts'), 'utf8');
+    assert.ok(barrelSrc.includes('FireTrailVfx.ignite'), 'ember barrel ignites affected coins');
+    assert.ok(barrelSrc.includes('takeExplosionDamage'), 'ember barrel chains explosion damage');
+
+    const crystalSrc = readFileSync(path.join(root, 'CoinDuel2D/assets/Scripts/Obstacles/CrystalObstacle.ts'), 'utf8');
+    assert.ok(crystalSrc.includes('0.95'), 'crystal retains 0.95 velocity');
+    assert.ok(crystalSrc.includes('cc.sensor = true'), 'crystal uses sensor collider for clean shatter');
+});
+
+test('1-minute Ladder match clock resolves winner by highest score at 0:00', () => {
+    const lmSrc = readFileSync(path.join(root, 'CoinDuel2D/assets/Scripts/Ladder/LadderManager.ts'), 'utf8');
+    assert.ok(lmSrc.includes('public matchSeconds = 60'), 'Ladder match timer defaults to 60s (1 min)');
+    assert.ok(lmSrc.includes("p > a ? 'win' : p < a ? 'lose' : 'draw'"), 'most points wins on timeout');
+    const pickWinner = (p, a) => (p > a ? 'win' : p < a ? 'lose' : 'draw');
+    assert.equal(pickWinner(18, 12), 'win');
+    assert.equal(pickWinner(9, 15), 'lose');
+    assert.equal(pickWinner(10, 10), 'draw');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

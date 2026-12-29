@@ -19,6 +19,8 @@ export class PVPScene extends Component {
 
     onLoad() {
         ScreenFit.install();
+        // 250ms obsidian matte entry so menus never pop in or flash bright.
+        UITweens.matteEnter(this.node);
         this.btnMatch.node.on(Button.EventType.CLICK, () => {
             console.log('Match button clicked');
         }, this);

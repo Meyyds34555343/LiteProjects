@@ -1,6 +1,8 @@
-import { _decorator, Button, Component, Label, Node } from 'cc';
+import { _decorator, Button, Component, Label, Node, UITransform, Widget } from 'cc';
 import { I18n } from '../I18n';
 import { UITweens } from './UITweens';
+import { DarkGlassDialog } from './DarkGlassDialog';
+import { FintechTheme } from './FintechTheme';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIConfirm')
@@ -38,9 +40,35 @@ export class UIConfirm extends Component {
         this.node.active = true;
         const parent = this.node.parent;
         if (parent) this.node.setSiblingIndex(parent.children.length - 1);
-        UITweens.showDim(this.node, 130);
-        UITweens.panelIn(this.node.getChildByName('Board') ?? this.node);
+        UITweens.showDim(this.node, 170);
+        const board = this.node.getChildByName('Board');
+        this._styleDarkGlass(board);
+        DarkGlassDialog.present(board ?? this.node);
         this._onResultCallback = OnResult;
+    }
+
+    /**
+     * Quit confirmation in the dark glass / slate modal style (Meme Dictionary reference):
+     * #151A22 @ 92% card, 1px light border, 16px radius, gold primary (OK) + slate secondary (Cancel).
+     */
+    private _styleDarkGlass(board: Node | null): void {
+        if (!board?.isValid) return;
+        const ut = board.getComponent(UITransform);
+        const w = ut?.width ?? 531;
+        const h = ut?.height ?? 318;
+        DarkGlassDialog.styleBoard(board, { primaryRe: /ok/i, accent: FintechTheme.GOLD_LINE, buttonY: -h / 2 + 44 });
+        const content = this.lableContent;
+        if (content?.isValid) {
+            const wg = content.node.getComponent(Widget);
+            if (wg) wg.enabled = false;
+            content.node.getComponent(UITransform)?.setContentSize(w - 72, h - 120);
+            content.node.setPosition(0, 30, 0);
+            FintechTheme.restyleLabel(content, FintechTheme.TEXT, { bold: true, size: 22 });
+            content.overflow = Label.Overflow.SHRINK;
+            content.enableWrapText = true;
+            content.horizontalAlign = Label.HorizontalAlign.CENTER;
+            content.verticalAlign = Label.VerticalAlign.CENTER;
+        }
     }
 
     public close() {

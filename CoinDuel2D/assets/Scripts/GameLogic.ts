@@ -1,7 +1,12 @@
-import { _decorator, Component, Node, Vec2, Vec3, Color, Graphics, Label, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, screen, view } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, Color, Graphics, Label, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, resources, screen, view } from 'cc';
 import { Bomb } from './Effects/Bomb';
 import { BombCoinMarker } from './BombCoinMarker';
 import { MudController } from './Effects/MudController';
+import { CrateObstacle } from './Obstacles/CrateObstacle';
+import { EmberBarrelObstacle } from './Obstacles/EmberBarrelObstacle';
+import { CrystalObstacle } from './Obstacles/CrystalObstacle';
+import { SawBumper } from './Obstacles/SawBumper';
+import { FireTrailVfx } from './Obstacles/FireTrailVfx';
 import { CoinController } from './CoinController';
 import { HitEffectManager } from './HitEffectManager';
 import { Leaderboard } from './Leaderboard';
@@ -33,6 +38,7 @@ import { HitboxIndicator } from './UI/HitboxIndicator';
 import { MechanicInteractHUD } from './UI/MechanicInteractHUD';
 import { MemeChainLink } from './Meme/MemeChainLink';
 import { KidArt } from './UI/KidArt';
+import { VaultProgress } from './Meta/VaultProgress';
 import { DustVfxPlayer } from './UI/DustVfxPlayer';
 import { CoinMedallionFrame } from './UI/CoinMedallionFrame';
 import { CARROM_PHYSICS, computeNonlinearDamping, getFloorFrictionMultiplier } from './Physics/CarromPhysicsConfig';
@@ -63,6 +69,8 @@ export interface ILadderRuntime {
     onCoinContact?(a: Node, b: Node): void;
     /** 本次直接命中是否为「打中最后一枚」终结一击（用于触发终结技特效） */
     isLastCoinFinisher?(hitCoin: Node): boolean;
+    /** 破坏可摧毁道具（如木箱）时为当前回合方加分 */
+    addBonusPoints?(pts: number, pos?: Vec3): void;
 }
 
 @ccclass('GameLogic')
@@ -1668,7 +1676,8 @@ export class GameLogic extends Component {
         if (this._combo > this._maxCombo) this._maxCombo = this._combo;
         if (banks >= 1) this._bankShotsLanded++;
         const bankMult = banks >= 2 ? 3 : banks === 1 ? 2 : 1;
-        const gained = multiplier * bankMult;
+        const perkBank = banks >= 1 ? VaultProgress.getBankBonusMultiplier() : 1;
+        const gained = Math.round(multiplier * bankMult * perkBank * 10) / 10;
         this._rhythmPitch = JuiceKit.comboPitch(this._combo + (banks > 0 ? 1 : 0));
         this.score += gained;
         this.onScoreUpdate?.(this.score, gained);
@@ -2255,10 +2264,49 @@ export class GameLogic extends Component {
         }
         g.stroke();
         const rad = (angle * Math.PI) / 180;
-        // Hand-drawn kid crayon art: road strip with >>> arrows, or a dragon breathing a fire lane
-        KidArt.attach(node, isFire ? KidArt.FIRE : KidArt.SLIDE, w, h, () => {
-            if (g.isValid) g.clear();
-        });
+        if (isFire) {
+            // Animated Lava Brazier / Fire-Jet visual from kibbitz tileset + warm orange light pool
+            g.clear();
+            g.fillColor = new Color(255, 112, 32, 26);
+            g.ellipse(0, -2, w * 0.68, h * 0.78);
+            g.fill();
+            g.fillColor = new Color(255, 148, 48, 42);
+            g.ellipse(0, -1, w * 0.52, h * 0.58);
+            g.fill();
+            g.fillColor = new Color(18, 10, 6, 76);
+            g.ellipse(2, -4, w * 0.40, h * 0.34);
+            g.fill();
+            // Subtle directional flame chevron hints
+            g.strokeColor = new Color(255, 198, 92, 165);
+            g.lineWidth = 2.6;
+            for (let i = 0; i < count; i++) {
+                const cx = -w / 2 + (w / count) * (i + 0.5);
+                g.moveTo(cx - ch * 0.5, ch * 0.8);
+                g.lineTo(cx + ch * 0.5, 0);
+                g.lineTo(cx - ch * 0.5, -ch * 0.8);
+            }
+            g.stroke();
+
+            const brazier = new Node('FireBrazierSprite');
+            brazier.layer = node.layer;
+            node.addChild(brazier);
+            const bSize = Math.min(w, h) * 1.15;
+            brazier.addComponent(UITransform).setContentSize(bSize, bSize);
+            const bsp = brazier.addComponent(Sprite);
+            bsp.sizeMode = Sprite.SizeMode.CUSTOM;
+            resources.load('textures/tileset/volcano/ember-brazier/spriteFrame', SpriteFrame, (err, sf) => {
+                if (!err && sf && bsp.isValid) bsp.spriteFrame = sf;
+            });
+        } else {
+            // Hand-drawn kid crayon art: road strip with >>> arrows
+            KidArt.attach(node, KidArt.SLIDE, w, h, () => {
+                if (!g.isValid) return;
+                g.clear();
+                g.fillColor = new Color(14, 10, 8, 42);
+                g.roundRect(-w / 2 + 2, -h / 2 - 4, w, h, 10);
+                g.fill();
+            });
+        }
         this._props.push(node);
         this._slides.push({
             node,
@@ -2269,11 +2317,18 @@ export class GameLogic extends Component {
             accel: Math.max(0, Math.min(80, accel)),
         });
         node.on(Node.EventType.TOUCH_END, () => {
+            if (isFire) {
+                // Interactive brazier flare on tap
+                Tween.stopAllByTarget(node);
+                node.setScale(1.22, 1.22, 1);
+                tween(node).to(0.36, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+                Haptics.tap();
+            }
             if (!this.isWaitingPlayer || this.ladder) return;
             MechanicInteractHUD.instance?.showInspector(
-                isFire ? 'DRAGON FIRE · GUST LANE' : 'SLIDE TILE · CONVEYOR',
+                isFire ? 'FIRE BRAZIER · EMBER LANE' : 'SLIDE TILE · CONVEYOR',
                 isFire
-                    ? 'The dragon\'s breath shoves rolling coins along the flame. Same shot = same result.'
+                    ? 'Tap to flare! Coins passing through gain an ember trail and burst on impact.'
                     : 'Moving coins get a steady push along the arrows. Same shot = same result.',
                 2.8,
             );
@@ -2306,12 +2361,159 @@ export class GameLogic extends Component {
                 const ly = -dx * s.dirY + dy * s.dirX;
                 if (Math.abs(lx) > s.hw || Math.abs(ly) > s.hh) continue;
                 const along = v.x * s.dirX + v.y * s.dirY;
+                if (s.node.name === 'DragonFireLane') {
+                    FireTrailVfx.ignite(coin, 2.5);
+                }
                 if (along >= MAX_ALONG) break;
                 const add = Math.min(s.accel * safeDt, MAX_ALONG - along);
                 rb.linearVelocity = new Vec2(v.x + s.dirX * add, v.y + s.dirY * add);
                 break;
             }
         }
+        // Coins passing over a Lava Grate also gain a glowing ember trail & impact burst!
+        if (this._muds.length > 0) {
+            for (const coin of this.coinGroup.children) {
+                if (!coin.active || !coin.getComponent(CoinController)) continue;
+                const rb = coin.getComponent(RigidBody2D);
+                if (!rb || Math.hypot(rb.linearVelocity.x, rb.linearVelocity.y) < 1.2) continue;
+                for (const m of this._muds) {
+                    if (!m?.isValid || !m.active) continue;
+                    const ut = m.getComponent(UITransform);
+                    const mr = (ut && ut.width > 0 ? ut.width / 2 : 64) * Math.abs(m.scale.x || 1);
+                    if (Math.hypot(coin.position.x - m.position.x, coin.position.y - m.position.y) <= mr) {
+                        FireTrailVfx.ignite(coin, 2.5);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Current kibbitz tileset biome for newly spawned obstacles. */
+    public arenaBiome: 'castle' | 'jungle' | 'volcano' = 'castle';
+
+    /** Spawn a 2-hit destructible wooden crate (Scenario AI art + kibbitz fallback). */
+    public spawnCrateAt(x: number, y: number, radius = 34): Node {
+        const node = new Node('CrateObstacle');
+        node.layer = this.coinGroup?.layer ?? this.node.layer;
+        this.addChildToWorld(node);
+        node.setPosition(x, y, 0);
+        const comp = node.addComponent(CrateObstacle);
+        comp.init(this.arenaBiome, radius, this);
+        const tagged = node as Node & { __isBlocker?: boolean; __blockerR?: number };
+        tagged.__isBlocker = true;
+        tagged.__blockerR = comp.radius;
+        this._props.push(node);
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'WOODEN CRATE · 2 HP',
+                'Cracks on hit 1, shatters on hit 2 (1-hit with DOGE BULLION) for +10 bonus pts!',
+                2.6,
+            );
+        }, this);
+        return node;
+    }
+
+    /** Spawn a 1-hit explosive Ember Barrel (1.5-cell radial shockwave + fire trail + chain damage). */
+    public spawnEmberBarrelAt(x: number, y: number, radius = 34): Node {
+        const node = new Node('EmberBarrelObstacle');
+        node.layer = this.coinGroup?.layer ?? this.node.layer;
+        this.addChildToWorld(node);
+        node.setPosition(x, y, 0);
+        const comp = node.addComponent(EmberBarrelObstacle);
+        comp.init(radius, this);
+        const tagged = node as Node & { __isBlocker?: boolean; __blockerR?: number };
+        tagged.__isBlocker = true;
+        tagged.__blockerR = comp.radius;
+        this._props.push(node);
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'EMBER BARREL · 1 HP',
+                'Explodes on contact! Blasts nearby coins, ignites fire trails, and chains damage.',
+                2.6,
+            );
+        }, this);
+        return node;
+    }
+
+    /** Spawn a 1-hit Fragile Crystal (0.95 velocity retention + extends active CHAIN window). */
+    public spawnCrystalAt(x: number, y: number, radius = 32): Node {
+        const node = new Node('CrystalObstacle');
+        node.layer = this.coinGroup?.layer ?? this.node.layer;
+        this.addChildToWorld(node);
+        node.setPosition(x, y, 0);
+        const comp = node.addComponent(CrystalObstacle);
+        comp.init(radius, this);
+        const tagged = node as Node & { __isBlocker?: boolean; __blockerR?: number };
+        tagged.__isBlocker = true;
+        tagged.__blockerR = comp.radius;
+        this._props.push(node);
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'FRAGILE CRYSTAL · 1 HP',
+                'Shatters cleanly with minimal speed loss and widens your CHAIN combo window!',
+                2.6,
+            );
+        }, this);
+        return node;
+    }
+
+    /** Called by Crate / Ember Barrel / Crystal when destroyed: hit-stop, micro-shake, bonus points. */
+    public onDestructibleBreak(kind: 'crate' | 'ember_barrel' | 'crystal', pos: Vec3, bonusPoints: number): void {
+        if (kind === 'crate') {
+            this._triggerMicroHitstop(0.030);
+            this.hitEffectManager?.shakeCamera(0.12, new Vec2(1, -1), 4);
+        } else if (kind === 'ember_barrel') {
+            this._triggerMicroHitstop(0.042);
+            this.hitEffectManager?.shakeCamera(0.18, new Vec2(0, -1), 8);
+        }
+        if (bonusPoints > 0) {
+            if (this.ladder) {
+                this.ladder.addBonusPoints(bonusPoints, pos);
+            } else {
+                this.score += bonusPoints;
+                this.onScoreUpdate?.(this.score, bonusPoints);
+            }
+        }
+        if (this.coinGroup?.isValid) {
+            const label = kind === 'crate'
+                ? `+${bonusPoints} CRATE!`
+                : kind === 'ember_barrel'
+                    ? 'BOOM!'
+                    : 'CHAIN BOOST!';
+            const color = kind === 'crystal'
+                ? new Color(110, 232, 255, 255)
+                : kind === 'ember_barrel'
+                    ? new Color(255, 142, 42, 255)
+                    : new Color(230, 168, 23, 255);
+            JuiceKit.caption(this.coinGroup, new Vec3(pos.x, pos.y + 24, 0), label, color, 22, true);
+        }
+    }
+
+    /** Spawn a spinning saw / spike bumper from the kibbitz tileset (high-speed rebound + sparks). */
+    public spawnSawAt(x: number, y: number, radius = 34): Node {
+        const node = new Node('SawBumper');
+        node.layer = this.coinGroup?.layer ?? this.node.layer;
+        this.addChildToWorld(node);
+        node.setPosition(x, y, 0);
+        const comp = node.addComponent(SawBumper);
+        comp.init(this.arenaBiome, radius);
+        const tagged = node as Node & { __isBlocker?: boolean; __blockerR?: number };
+        tagged.__isBlocker = true;
+        tagged.__blockerR = comp.radius;
+        this._props.push(node);
+        node.on(Node.EventType.TOUCH_END, () => {
+            if (!this.isWaitingPlayer || this.ladder) return;
+            MechanicInteractHUD.instance?.showInspector(
+                'SAW BUMPER · DEFLECTOR',
+                'Spinning steel blade: deflects coins at boosted speed with sparks!',
+                2.6,
+            );
+        }, this);
+        return node;
     }
 
     // ── 道具：障碍物（Blocker）与陷阱（Mud） ──
@@ -2419,13 +2621,35 @@ export class GameLogic extends Component {
             g.lineWidth = 1.4;
             drawOct(1.2, -1.0, r * 0.96);
             g.stroke();
-            // Hand-drawn kid crayon tree/bush art (falls back to the crayon eraser above if not imported yet)
-            KidArt.attach(base, KidArt.BLOCKER, r * 2.12, r * 2.12, () => {
+            // Tileset solid prop art by biome (castle barrel / jungle mossy rock / volcano basalt column) + grounded contact shadow
+            const propPath = this.arenaBiome === 'volcano'
+                ? 'textures/tileset/volcano/basalt-column/spriteFrame'
+                : this.arenaBiome === 'jungle'
+                    ? 'textures/tileset/jungle/rock-mossy/spriteFrame'
+                    : 'textures/tileset/castle/barrel/spriteFrame';
+            const propSpNode = new Node('TilesetBlockerSprite');
+            propSpNode.layer = base.layer;
+            base.addChild(propSpNode);
+            propSpNode.addComponent(UITransform).setContentSize(r * 2.15, r * 2.15);
+            const propSp = propSpNode.addComponent(Sprite);
+            propSp.sizeMode = Sprite.SizeMode.CUSTOM;
+            resources.load(propPath, SpriteFrame, (err, sf) => {
+                if (err || !sf || !propSp.isValid) return;
+                propSp.spriteFrame = sf;
                 if (!g.isValid) return;
                 g.clear();
-                g.fillColor = new Color(36, 30, 26, 46);
-                g.ellipse(5, -6, r * 1.06, r * 0.98);
-                g.fill();
+                // Soft feathered dark drop shadow grounding the barrel/pillar onto the tiled floor
+                const shadowSteps: [number, number][] = [
+                    [1.16, 20],
+                    [1.06, 34],
+                    [0.95, 50],
+                    [0.82, 62],
+                ];
+                for (const [scale, alpha] of shadowSteps) {
+                    g.fillColor = new Color(10, 8, 6, alpha);
+                    g.ellipse(3, -5, r * scale, r * scale * 0.88);
+                    g.fill();
+                }
             });
             this._props.push(base);
             (node as Node & { __blockerBase?: Node }).__blockerBase = base;
@@ -2474,77 +2698,80 @@ export class GameLogic extends Component {
         for (const sp of node.getComponentsInChildren(Sprite)) sp.enabled = false;
         this._props.push(node);
         this._muds.push(node);
-        // Kid-drawn scribbled mud / spilled crayon puddle with swirl & splash drops
+        // Animated Lava Grate hazard (same high-friction physics + ignites passing coins with ember trail)
         const mudParent = node.parent;
         if (mudParent) {
-            const puddle = new Node('MudSilhouette25D');
-            puddle.layer = node.layer;
-            mudParent.addChild(puddle);
-            puddle.setSiblingIndex(Math.max(0, node.getSiblingIndex() - 1));
-            puddle.setPosition(x, y, 0);
-            puddle.addComponent(UITransform).setContentSize(mudRadius * 2.5, mudRadius * 2.5);
-            const g = puddle.addComponent(Graphics);
-            const lobes = 24;
-            g.fillColor = new Color(164, 124, 84, 185);
-            for (let k = 0; k <= lobes; k++) {
-                const a = (k / lobes) * Math.PI * 2;
-                const wobble = 1.0 + 0.12 * Math.sin(a * 5 + 0.6) + 0.06 * Math.cos(a * 3);
-                const px = Math.cos(a) * mudRadius * wobble;
-                const py = Math.sin(a) * mudRadius * wobble;
-                if (k === 0) g.moveTo(px, py);
-                else g.lineTo(px, py);
-            }
-            g.close();
+            const grate = new Node('LavaGrateVisual');
+            grate.layer = node.layer;
+            mudParent.addChild(grate);
+            grate.setSiblingIndex(Math.max(0, node.getSiblingIndex() - 1));
+            grate.setPosition(x, y, 0);
+            grate.addComponent(UITransform).setContentSize(mudRadius * 2.5, mudRadius * 2.5);
+            const g = grate.addComponent(Graphics);
+
+            // Warm orange light pool on the stone/plank floor around the grate
+            g.fillColor = new Color(255, 110, 28, 22);
+            g.circle(0, -1, mudRadius * 1.24);
             g.fill();
-            // Hand-drawn crayon scribble hatching inside the puddle
-            g.strokeColor = new Color(122, 86, 52, 145);
-            g.lineWidth = 2.4;
-            for (let s = -mudRadius * 0.65; s <= mudRadius * 0.65; s += 11) {
-                const span = Math.sqrt(Math.max(0, mudRadius * mudRadius * 0.68 - s * s));
-                g.moveTo(s - span * 0.35, -span * 0.72);
-                g.lineTo(s + span * 0.35, span * 0.72);
-            }
-            g.stroke();
-            // Kid-drawn ink outline + tiny sticky spiral in center
-            g.strokeColor = new Color(56, 38, 24, 225);
-            g.lineWidth = 2.4;
-            for (let k = 0; k <= lobes; k++) {
-                const a = (k / lobes) * Math.PI * 2;
-                const wobble = 1.0 + 0.12 * Math.sin(a * 5 + 0.6) + 0.06 * Math.cos(a * 3);
-                const px = Math.cos(a) * mudRadius * wobble;
-                const py = Math.sin(a) * mudRadius * wobble;
-                if (k === 0) g.moveTo(px, py);
-                else g.lineTo(px, py);
-            }
-            g.close();
-            g.stroke();
-            // Tiny cartoon swirl in the center
-            g.strokeColor = new Color(74, 50, 32, 180);
-            g.lineWidth = 1.8;
-            for (let t = 0; t <= 16; t++) {
-                const a = t * 0.55;
-                const sr = 2 + t * 0.85;
-                if (t === 0) g.moveTo(Math.cos(a) * sr, Math.sin(a) * sr);
-                else g.lineTo(Math.cos(a) * sr, Math.sin(a) * sr);
-            }
-            g.stroke();
-            // Little splash droplets outside the rim
-            g.fillColor = new Color(152, 112, 74, 210);
-            g.circle(mudRadius * 1.12, mudRadius * 0.35, 5.0);
-            g.circle(-mudRadius * 1.05, -mudRadius * 0.42, 4.0);
-            g.circle(mudRadius * 0.48, -mudRadius * 1.08, 3.6);
+            g.fillColor = new Color(255, 136, 38, 34);
+            g.circle(0, -1, mudRadius * 1.08);
             g.fill();
-            // Hand-drawn kid crayon mud puddle art (procedural scribble stays as fallback)
-            KidArt.attach(puddle, KidArt.MUD, mudRadius * 2.34, mudRadius * 2.34, () => {
-                if (g.isValid) g.clear();
+            // Grounded contact drop shadow
+            g.fillColor = new Color(10, 8, 6, 78);
+            g.ellipse(2, -4, mudRadius * 1.02, mudRadius * 0.96);
+            g.fill();
+            // Molten lava core beneath iron grate bars
+            g.fillColor = new Color(188, 56, 16, 235);
+            g.circle(0, 0, mudRadius * 0.92);
+            g.fill();
+            g.fillColor = new Color(246, 132, 32, 215);
+            g.circle(0, 0, mudRadius * 0.68);
+            g.fill();
+            g.fillColor = new Color(255, 206, 78, 175);
+            g.circle(0, 0, mudRadius * 0.36);
+            g.fill();
+            // Heavy dark iron grate bars + outer rim
+            g.strokeColor = new Color(28, 32, 42, 245);
+            g.lineWidth = 4.5;
+            const span = mudRadius * 0.84;
+            for (let offset = -span * 0.6; offset <= span * 0.6 + 1; offset += span * 0.4) {
+                const chord = Math.sqrt(Math.max(0, span * span - offset * offset));
+                g.moveTo(offset, -chord);
+                g.lineTo(offset, chord);
+                g.moveTo(-chord, offset);
+                g.lineTo(chord, offset);
+            }
+            g.stroke();
+            g.strokeColor = new Color(46, 52, 66, 255);
+            g.lineWidth = 5;
+            g.circle(0, 0, mudRadius * 0.92);
+            g.stroke();
+
+            // Center glowing brazier accent from tileset
+            const ember = new Node('LavaBrazierCore');
+            ember.layer = grate.layer;
+            grate.addChild(ember);
+            ember.addComponent(UITransform).setContentSize(mudRadius * 0.82, mudRadius * 0.82);
+            const esp = ember.addComponent(Sprite);
+            esp.sizeMode = Sprite.SizeMode.CUSTOM;
+            resources.load('textures/tileset/volcano/ember-brazier/spriteFrame', SpriteFrame, (err, sf) => {
+                if (!err && sf && esp.isValid) esp.spriteFrame = sf;
             });
-            this._props.push(puddle);
+            this._props.push(grate);
+            (node as Node & { __grateVis?: Node }).__grateVis = grate;
         }
         node.on(Node.EventType.TOUCH_END, () => {
+            const gv = (node as Node & { __grateVis?: Node }).__grateVis;
+            if (gv?.isValid) {
+                Tween.stopAllByTarget(gv);
+                gv.setScale(1.16, 1.16, 1);
+                tween(gv).to(0.32, { scale: new Vec3(1, 1, 1) }, { easing: 'backOut' }).start();
+                Haptics.tap();
+            }
             if (!this.isWaitingPlayer || this.ladder) return;
             MechanicInteractHUD.instance?.showInspector(
-                'MUD TRAP · HAZARD',
-                'High friction: park a coin here on purpose. HEAVY coins plough through.',
+                'LAVA GRATE · EMBER HAZARD',
+                'High friction — coins rolling through ignite with an ember trail that bursts on hit!',
                 2.8,
             );
         }, this);
@@ -2974,6 +3201,9 @@ export class GameLogic extends Component {
     private _hudReserve = 0;
     /** Fraction of screen height covered by bottom UI (tutorial Skip button). */
     private _hudReserveBottom = 0;
+    /** Fractions of screen width covered by the left & right landscape HUD side panels. */
+    private _hudReserveLeft = 0.11;
+    private _hudReserveRight = 0.09;
 
     /** World camera, for mapping board positions into UI space (tutorial hand, indicators). */
     public get mainCamera(): Camera | null {
@@ -2993,39 +3223,43 @@ export class GameLogic extends Component {
      * @param bottomReserve fraction (0..0.3) covered by bottom UI
      * @param snap jump there now (level start); otherwise the idle camera eases over
      */
-    public fitCameraToTable(hudReserve = this._hudReserve, bottomReserve = this._hudReserveBottom, snap = true): void {
+    public fitCameraToTable(
+        hudReserve = this._hudReserve,
+        bottomReserve = this._hudReserveBottom,
+        snap = true,
+        leftReserve = this._hudReserveLeft,
+        rightReserve = this._hudReserveRight,
+    ): void {
         const cam = this._mainCameraComp;
         const camNode = this._mainCameraNode;
         if (!cam || !camNode) return;
-        const ft = this._hudReserve = Math.min(0.32, Math.max(0, hudReserve));
-        const fb = this._hudReserveBottom = Math.min(0.32, Math.max(0, bottomReserve));
+        const ft = this._hudReserve = Math.min(0.28, Math.max(0, hudReserve));
+        const fb = this._hudReserveBottom = Math.min(0.24, Math.max(0, bottomReserve));
+        const fl = this._hudReserveLeft = Math.min(0.24, Math.max(0.02, leftReserve));
+        const fr = this._hudReserveRight = Math.min(0.22, Math.max(0.02, rightReserve));
         const size = view.getVisibleSize();
         const winSize = screen.windowSize;
-        // Use the narrower of visible design aspect and framebuffer aspect so left/right wooden rails never clip.
-        const visAspect = (size && size.width > 0 && size.height > 0) ? (size.width / size.height) : (9 / 16);
+        const visAspect = (size && size.width > 0 && size.height > 0) ? (size.width / size.height) : (16 / 9);
         const winAspect = (winSize && winSize.width > 0 && winSize.height > 0) ? (winSize.width / winSize.height) : visAspect;
-        const aspect = Math.max(0.3, Math.min(visAspect, winAspect));
+        const aspect = Math.max(0.4, Math.min(visAspect, winAspect));
 
-        // Responsive safe-area margins: guarantee the ENTIRE wooden frame sits inside the screen
-        // with at least 12px of breathing room on all four sides and clears both top/bottom HUD bands.
-        const inset = HudSafeArea.insets();
-        const visW = Math.max(320, size?.width || 720);
-        const sideFrac = Math.min(0.18, (Math.max(inset.left, inset.right) + 12) / visW);
-        const frameHalfW = this.tableWidth / 2 + 12;
-        const frameHalfH = this.tableHeight / 2 + 12;
+        // Fit the entire horizontal board + rails cleanly between top bar and left/right side panels
+        const frameHalfW = this.tableWidth / 2 + 14;
+        const frameHalfH = this.tableHeight / 2 + 14;
 
-        const orthoFromWidth = frameHalfW / Math.max(0.2, aspect * (1 - 2 * sideFrac));
+        const orthoFromWidth = frameHalfW / Math.max(0.2, aspect * (1 - fl - fr));
         const orthoFromHeight = frameHalfH / Math.max(0.2, 1 - ft - fb);
         const ortho = Math.max(frameHalfH, orthoFromWidth, orthoFromHeight);
-        // Center the wooden frame inside the safe vertical band [fb, 1 - ft] between HUD header & bottom dock.
-        const lift = ortho * (ft - fb);
 
-        // Remaining world-unit slack beyond the safe margins on each axis (0 when tightly constrained).
-        this._cameraSafePanX = Math.max(0, ortho * aspect * (1 - 2 * sideFrac) - frameHalfW);
+        // Shift camera so world (0,0) centers cleanly inside the safe rect [fl, 1-fr] x [fb, 1-ft]
+        const shiftX = ortho * aspect * (fr - fl);
+        const liftY = ortho * (ft - fb);
+
+        this._cameraSafePanX = Math.max(0, ortho * aspect * (1 - fl - fr) - frameHalfW);
         this._cameraSafePanY = Math.max(0, ortho * (1 - ft - fb) - frameHalfH);
 
         this._defaultOrthoHeight = ortho;
-        this._originalCamPos.set(this._baseCamPos.x, this._baseCamPos.y + lift, this._baseCamPos.z);
+        this._originalCamPos.set(this._baseCamPos.x + shiftX, this._baseCamPos.y + liftY, this._baseCamPos.z);
         const idle = this._currentPhase === GamePhase.WAITING_PLAYER
             && (this.hitEffectManager?.isCameraAtRest ?? true);
         if (snap && idle) {

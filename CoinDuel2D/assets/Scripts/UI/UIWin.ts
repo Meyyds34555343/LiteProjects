@@ -1,16 +1,15 @@
 import { _decorator, BlockInputEvents, Button, Color, Component, Graphics, Label, Node, tween, Tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import { I18n } from '../I18n';
 import { UITweens } from './UITweens';
-import { SketchDraw, SKETCH_BLUE, SKETCH_INK, SKETCH_YELLOW } from './SketchDraw';
+import { DarkGlassDialog } from './DarkGlassDialog';
+import { FintechTheme } from './FintechTheme';
 const { ccclass, property } = _decorator;
 
-const PERFECT_GOLD = new Color(255, 214, 90, 255);
-const PERFECT_INK = new Color(92, 40, 8, 255);
-const STAR_OFF = new Color(96, 100, 116, 255);
-const STREAK_ORANGE = new Color(255, 160, 60, 255);
+const PERFECT_GOLD = new Color(230, 168, 23, 255);
+const STAR_OFF = new Color(255, 255, 255, 40);
+const STREAK_ORANGE = new Color(251, 146, 60, 255);
 const PITY_FILL = new Color(190, 120, 255, 255);
-const SOFT_TEXT = new Color(230, 232, 240, 255);
-const OUTLINE = new Color(20, 22, 30, 230);
+const SOFT_TEXT = new Color(139, 147, 161, 255);
 
 /** Match summary stats shown when tapping the Summary button after clearing a level. */
 export interface IWinSummary {
@@ -38,6 +37,8 @@ export interface IWinPayoff {
     pity?: { progressFrom: number; progress: number; winsLeft: number } | null;
     /** Set when the player banked this streak at a milestone (streak is now 0). */
     banked?: number;
+    /** Vault payout credited on this victory (matches Recent Activity ledger). */
+    payout?: { cdu: number; shards: number };
 }
 
 @ccclass('UIWin')
@@ -80,36 +81,26 @@ export class UIWin extends Component {
         }
     }
 
-    /** Clean flat-cartoon "Summary" button on the Level Complete board to inspect round stats. */
+    /** Flat ghost "Summary" pill on the Level Complete card to inspect round stats. */
     private _showSummaryButton(host: Node): void {
         if (!this._summaryBtn?.isValid) {
-            const btn = new Node('SummaryBtn');
-            btn.layer = host.layer;
-            host.addChild(btn);
-            const w = 136;
-            const h = 42;
-            btn.addComponent(UITransform).setContentSize(w, h);
-            btn.angle = -2.2;
-            const g = btn.addComponent(Graphics);
-            SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_BLUE, 401, {
-                paperBase: false,
-                scribbleDensity: 7,
-                inkWidth: 2.6,
-                wobble: 2.2,
-            });
-            const lbl = this._label(btn, 'Lbl', 18, SKETCH_INK);
-            SketchDraw.styleLabel(lbl, true);
-            lbl.string = 'Summary';
+            const w = 96;
+            const h = 30;
+            const btn = FintechTheme.node(host, 'SummaryBtn', w, h);
+            FintechTheme.paintPill(btn, w, h, 'ghost');
+            FintechTheme.label(btn, 'Summary', 13, FintechTheme.TEXT, { bold: true, w: w - 10, h: h - 4, name: 'Lbl' });
             btn.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
                 e.propagationStopped = true;
+                UITweens.sfx('tick');
                 this._toggleSummaryCard(host);
             }, this);
             this._summaryBtn = btn;
         }
         const bw = host.getComponent(UITransform)?.width ?? 480;
         const bh = host.getComponent(UITransform)?.height ?? 307;
-        // Park at the top-right shoulder of the board, well clear of the centered "Level Complete!" ribbon.
-        this._summaryBtn.setPosition(bw / 2 - 74, bh / 2 - 34, 0);
+        // Top-right corner inside the glass card, clear of the centred title.
+        this._summaryBtn.setPosition(bw / 2 - 62, bh / 2 - 30, 0);
+        this._summaryBtn.setSiblingIndex(host.children.length - 1);
         this._summaryBtn.active = true;
     }
 
@@ -121,40 +112,19 @@ export class UIWin extends Component {
             return;
         }
         if (!this._summaryCard?.isValid) {
-            const card = new Node('LevelSummaryCard');
-            card.layer = host.layer;
-            host.addChild(card);
-            const w = 360;
-            const h = 248;
-            card.addComponent(UITransform).setContentSize(w, h);
+            const T = FintechTheme;
+            const w = 380;
+            const h = 250;
+            const card = T.card(host, 'LevelSummaryCard', w, h, 0, 0, { fill: T.RAISED, shadow: true, accent: T.GOLD_LINE });
             card.addComponent(BlockInputEvents);
-            card.setPosition(0, 26, 0);
-            card.angle = 1.4;
-            const g = card.addComponent(Graphics);
-            SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_YELLOW, 402, {
-                paperBase: true,
-                scribbleDensity: 14,
-                inkWidth: 3.0,
-                wobble: 3.0,
-            });
 
-            const title = this._label(card, 'Title', 22, SKETCH_INK);
-            SketchDraw.styleLabel(title, true);
-            title.node.setPosition(0, h / 2 - 28, 0);
-            title.string = 'LEVEL SUMMARY';
+            const title = T.label(card, 'LEVEL SUMMARY', 13, T.GOLD, { bold: true, w: w - 40, h: 20, y: h / 2 - 28, name: 'Title' });
+            title.horizontalAlign = Label.HorizontalAlign.LEFT;
 
-            const body = this._label(card, 'Body', 18, SKETCH_INK);
-            SketchDraw.styleLabel(body, true);
-            body.node.getComponent(UITransform)?.setContentSize(w - 36, 150);
-            body.node.setPosition(0, -4, 0);
-            body.overflow = Label.Overflow.SHRINK;
-            body.enableWrapText = true;
+            const body = T.label(card, '', 16, T.TEXT, { w: w - 40, h: 150, y: -2, name: 'Body', align: 'left', wrap: true, mono: true });
             body.lineHeight = 28;
 
-            const closeLbl = this._label(card, 'CloseHint', 14, new Color(92, 82, 72, 230));
-            SketchDraw.styleLabel(closeLbl, true);
-            closeLbl.node.setPosition(0, -h / 2 + 22, 0);
-            closeLbl.string = 'Tap card to close';
+            T.label(card, 'Tap card to close', 12, T.MUTED, { w: w - 40, h: 18, y: -h / 2 + 20, name: 'CloseHint' });
 
             card.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
                 e.propagationStopped = true;
@@ -173,8 +143,7 @@ export class UIWin extends Component {
         }
         this._summaryCard.setPosition(0, 0, 0);
         this._summaryCard.setSiblingIndex(host.children.length - 1);
-        this._summaryCard.active = true;
-        UITweens.punch(this._summaryCard, 1.05, 0.14);
+        UITweens.panelSwap(null, this._summaryCard);
     }
 
     public show(
@@ -212,11 +181,17 @@ export class UIWin extends Component {
         if (nextLabel) nextLabel.string = I18n.t(opts?.nextLabelKey ?? 'game_next_level');
 
         this.node.active = true;
-        UITweens.showDim(this.node);
+        UITweens.showDim(this.node, 170);
         const board = this.node.getChildByName('Board');
-        // Kid sketchbook page: paper card, yellow crayon ribbon, crayon buttons, ink labels.
-        SketchDraw.sketchifyResultBoard(board, SKETCH_YELLOW, 410);
-        UITweens.panelIn(board ?? this.node);
+        // Dark glass / slate summary card: flat gold primary + slate secondary pills, no outlines.
+        const bh = board?.getComponent(UITransform)?.height ?? 306;
+        DarkGlassDialog.styleBoard(board, {
+            titleColor: FintechTheme.GOLD,
+            accent: FintechTheme.GOLD_LINE,
+            primaryRe: /next/i,
+            buttonY: -bh / 2 + 40,
+        });
+        DarkGlassDialog.present(board ?? this.node);
         this._showPerfect(!!opts?.perfect, board, opts?.perfectVfx ?? 'confetti');
         this._showPayoff(opts?.payoff ?? null, board);
     }
@@ -266,15 +241,15 @@ export class UIWin extends Component {
         }
         const lbl = node.getComponent(Label) ?? node.addComponent(Label);
         lbl.useSystemFont = true;
+        lbl.fontFamily = FintechTheme.SANS;
         lbl.fontSize = size;
         lbl.lineHeight = Math.round(size * 1.2);
         lbl.isBold = true;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
         lbl.color = color;
-        lbl.enableOutline = true;
-        lbl.outlineColor = OUTLINE;
-        lbl.outlineWidth = 3;
+        lbl.enableOutline = false;
+        lbl.enableShadow = false;
         node.setScale(1, 1, 1);
         node.angle = 0;
         node.active = true;
@@ -306,6 +281,12 @@ export class UIWin extends Component {
             this._showStreak(root, payoff.streakFrom ?? payoff.streakTo - 1, payoff.streakTo, payoff.bestBefore ?? 0);
         }
         if (payoff.pity) this._showPity(root, payoff.pity);
+        if (payoff.payout && (payoff.payout.cdu > 0 || payoff.payout.shards > 0)) {
+            const pLbl = this._label(root, 'VaultPayout', 18, PERFECT_GOLD);
+            pLbl.fontFamily = FintechTheme.MONO;
+            pLbl.node.setPosition(0, payoff.pity ? -64 : -38, 0);
+            pLbl.string = `+${payoff.payout.cdu} CDU  ·  +${payoff.payout.shards}◆`;
+        }
     }
 
     /** Stars light up one by one, each a higher clink: the classic "1-2-3" reveal. */
@@ -353,8 +334,7 @@ export class UIWin extends Component {
         const bar = UITweens.progressBar(root, 'PityBar', 260, 14, pity.progressFrom, pity.progress, PITY_FILL, 0.3, 0.3);
         bar.setPosition(0, -38, 0);
         bar.active = true;
-        const text = this._label(root, 'PityText', 16, SOFT_TEXT);
-        text.outlineWidth = 2;
+        const text = this._label(root, 'PityText', 15, SOFT_TEXT);
         text.string = pity.winsLeft <= 1
             ? I18n.t('win_pity_next')
             : I18n.t('win_pity_left', { n: pity.winsLeft });
@@ -379,25 +359,23 @@ export class UIWin extends Component {
             banner.addComponent(UITransform).setContentSize(220, 52);
             const lbl = banner.addComponent(Label);
             lbl.useSystemFont = true;
-            lbl.fontSize = 34;
-            lbl.lineHeight = 40;
+            lbl.fontFamily = FintechTheme.SANS;
+            lbl.fontSize = 22;
+            lbl.lineHeight = 28;
             lbl.isBold = true;
             lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
             lbl.verticalAlign = Label.VerticalAlign.CENTER;
             lbl.overflow = Label.Overflow.SHRINK;
             lbl.color = PERFECT_GOLD;
-            lbl.enableOutline = true;
-            lbl.outlineColor = PERFECT_INK;
-            lbl.outlineWidth = 3;
             banner.addComponent(UIOpacity);
         }
         banner.getComponent(Label)!.string = I18n.t('win_perfect');
         const t = host.getComponent(UITransform);
         const w = t?.width ?? 440;
         const h = t?.height ?? 306;
-        // Below the ribbon tail so it never covers the "Level Complete!" text.
-        banner.setPosition(w / 2 - 20, h / 2 - 40, 0);
-        banner.angle = -12;
+        // Gold chip just above the card's top edge, never over the title.
+        banner.setPosition(0, h / 2 + 26, 0);
+        banner.angle = 0;
         banner.setSiblingIndex(host.children.length - 1);
         banner.active = true;
 

@@ -1,9 +1,11 @@
-import { _decorator, Color, Component, Graphics, Node, Sprite, UITransform } from 'cc';
+import { _decorator, Color, Component, Graphics, Mask, Node, resources, Sprite, SpriteFrame, UITransform } from 'cc';
 import { KidArt } from './KidArt';
 
 const { ccclass } = _decorator;
 
-export type ParallaxTheme = 'river' | 'desert' | 'sunset';
+export type ParallaxTheme = 'castle' | 'jungle' | 'volcano' | 'river' | 'desert' | 'sunset';
+
+export type ArenaBiome = 'castle' | 'jungle' | 'volcano';
 
 interface LayerSpec {
     path: string;
@@ -12,7 +14,23 @@ interface LayerSpec {
 }
 
 const THEME_LAYERS: Record<ParallaxTheme, LayerSpec[]> = {
-    // River (9 planes, back-to-front: layer8 -> layer0)
+    // kibbitz Platformer Tileset biomes (3-layer 1280px landscape parallax)
+    castle: [
+        { path: 'textures/tileset/castle/bg/castle-far', depth: 0.14 },
+        { path: 'textures/tileset/castle/bg/castle-mid', depth: 0.44 },
+        { path: 'textures/tileset/castle/bg/castle-near', depth: 0.78 },
+    ],
+    jungle: [
+        { path: 'textures/tileset/jungle/bg/jungle-far', depth: 0.14 },
+        { path: 'textures/tileset/jungle/bg/jungle-mid', depth: 0.44 },
+        { path: 'textures/tileset/jungle/bg/jungle-near', depth: 0.78 },
+    ],
+    volcano: [
+        { path: 'textures/tileset/volcano/bg/volcano-far', depth: 0.14 },
+        { path: 'textures/tileset/volcano/bg/volcano-mid', depth: 0.44 },
+        { path: 'textures/tileset/volcano/bg/volcano-near', depth: 0.78 },
+    ],
+    // Legacy painterly parallax fallback themes
     river: [
         { path: 'textures/parallax/river/08_layer8', depth: 0.10 },
         { path: 'textures/parallax/river/07_layer7', depth: 0.22 },
@@ -24,14 +42,12 @@ const THEME_LAYERS: Record<ParallaxTheme, LayerSpec[]> = {
         { path: 'textures/parallax/river/01_layer1', depth: 0.88 },
         { path: 'textures/parallax/river/00_layer0', depth: 1.00 },
     ],
-    // Desert (4 planes, back-to-front: layer3 -> layer0)
     desert: [
         { path: 'textures/parallax/desert/03_layer3', depth: 0.12 },
         { path: 'textures/parallax/desert/02_layer2', depth: 0.42 },
         { path: 'textures/parallax/desert/01_layer1', depth: 0.72 },
         { path: 'textures/parallax/desert/00_layer0', depth: 1.00 },
     ],
-    // Sunset (11 planes, back-to-front: 00_sky -> 10_foreground)
     sunset: [
         { path: 'textures/parallax/sunset/00_sky', depth: 0.08 },
         { path: 'textures/parallax/sunset/01_mountains_ice', depth: 0.22 },
@@ -114,16 +130,16 @@ export class ParallaxBackdrop extends Component {
         host.destroy();
     }
 
-    public static themeForStage(stageIndex: number): ParallaxTheme {
-        if (stageIndex <= 4) return 'river';
-        if (stageIndex <= 8) return 'desert';
-        return 'sunset';
+    public static themeForStage(stageIndex: number): ArenaBiome {
+        if (stageIndex <= 7) return 'castle';
+        if (stageIndex <= 14) return 'jungle';
+        return 'volcano';
     }
 
-    public static themeForLadderTier(tierIndex: number): ParallaxTheme {
-        if (tierIndex <= 0) return 'river';
-        if (tierIndex === 1) return 'desert';
-        return 'sunset';
+    public static themeForLadderTier(tierIndex: number): ArenaBiome {
+        if (tierIndex <= 0) return 'castle';
+        if (tierIndex === 1) return 'jungle';
+        return 'volcano';
     }
 
     protected update(dt: number): void {
@@ -266,25 +282,24 @@ export class ParallaxBackdrop extends Component {
         outer.addComponent(UITransform).setContentSize(2400, 2600);
         this._outerRoot = outer;
 
-        // Base atmosphere fill behind transparent edges
+        // Base obsidian atmosphere fill behind transparent edges (zero bright flash)
         const baseFill = new Node('OuterBaseFill');
         baseFill.layer = worldLayer;
         outer.addChild(baseFill);
-        baseFill.addComponent(UITransform).setContentSize(2600, 2800);
+        baseFill.addComponent(UITransform).setContentSize(3600, 2200);
         const bgG = baseFill.addComponent(Graphics);
-        bgG.fillColor = theme === 'sunset'
-            ? new Color(36, 20, 26, 255)
-            : theme === 'desert'
-                ? new Color(82, 162, 224, 255)
-                : new Color(30, 62, 46, 255);
-        bgG.rect(-1300, -1400, 2600, 2800);
+        bgG.fillColor = theme === 'volcano'
+            ? new Color(18, 13, 17, 255)
+            : theme === 'jungle'
+                ? new Color(13, 19, 17, 255)
+                : new Color(13, 16, 21, 255);
+        bgG.rect(-1800, -1100, 3600, 2200);
         bgG.fill();
 
-        // Scale the 16:9 parallax planes generously to cover the entire tall mobile viewport around the table.
-        // For River, shift baseY upward (+210px) so the sandy riverbank & water stream rise cleanly into view!
-        const planeH = 1920;
-        const planeW = Math.round(planeH * (1024 / 576)); // ~3413px wide -> zero edge gaps during scroll!
-        const baseY = theme === 'river' ? 210 : theme === 'desert' ? 90 : 120;
+        const isTilesetBiome = theme === 'castle' || theme === 'jungle' || theme === 'volcano';
+        const planeH = isTilesetBiome ? 1160 : 1920;
+        const planeW = isTilesetBiome ? 2480 : Math.round(planeH * (1024 / 576));
+        const baseY = isTilesetBiome ? 0 : (theme === 'river' ? 210 : theme === 'desert' ? 90 : 120);
         const specs = THEME_LAYERS[theme];
         specs.forEach((spec, idx) => {
             const layerNode = new Node(`OuterParallaxPlane_${idx}`);
@@ -294,6 +309,9 @@ export class ParallaxBackdrop extends Component {
             layerNode.addComponent(UITransform).setContentSize(planeW, planeH);
             const sp = layerNode.addComponent(Sprite);
             sp.sizeMode = Sprite.SizeMode.CUSTOM;
+            if (isTilesetBiome) {
+                sp.color = new Color(185, 190, 205, 255);
+            }
             this._planes.push({ node: layerNode, depth: spec.depth, baseY });
 
             KidArt.loadFrame(spec.path, (sf) => {
@@ -302,17 +320,17 @@ export class ParallaxBackdrop extends Component {
             });
         });
 
-        // Subtle atmospheric dusk vignette over the outer scenery so top/bottom HUD text stays crisp
+        // Dark obsidian vignette over outer scenery so side HUD panels stay ultra-legible
         const outerVignette = new Node('OuterHudVignette');
         outerVignette.layer = worldLayer;
         outer.addChild(outerVignette);
-        outerVignette.addComponent(UITransform).setContentSize(2400, 2600);
+        outerVignette.addComponent(UITransform).setContentSize(3600, 2200);
         const vg = outerVignette.addComponent(Graphics);
-        vg.fillColor = new Color(8, 12, 20, 68);
-        vg.rect(-1200, -1300, 2400, 2600);
+        vg.fillColor = new Color(13, 16, 21, isTilesetBiome ? 118 : 68);
+        vg.rect(-1800, -1100, 3600, 2200);
         vg.fill();
 
-        // Hide opaque TableGreen & TableApron while parallax is active so the translucent tabletop truly reveals the back art!
+        // Hide opaque TableGreen & TableApron while parallax is active
         const paper = parent?.getChildByName('TableGreen');
         const paperSp = paper?.isValid ? paper.getComponent(Sprite) : null;
         if (paperSp) paperSp.enabled = false;
@@ -320,42 +338,110 @@ export class ParallaxBackdrop extends Component {
         const apronG = apron?.isValid ? apron.getComponent(Graphics) : null;
         if (apronG) apronG.enabled = false;
 
-        // 2. Translucent Flat Top-Down Matte Sand / Stone Playable Floor INSIDE the wooden frame
+        // 2. Low-contrast top-down tiled stone/plank playable floor INSIDE the rails
         if (parent?.isValid) {
             let floor = parent.getChildByName('TopDownArenaFloor');
-            if (!floor) {
-                floor = new Node('TopDownArenaFloor');
-                floor.layer = worldLayer;
-                parent.addChild(floor);
-            } else {
-                floor.layer = worldLayer;
-            }
+            if (floor?.isValid) floor.destroy();
+            floor = new Node('TopDownArenaFloor');
+            floor.layer = worldLayer;
+            parent.addChild(floor);
             const innerW = Math.max(120, this._tableW - this._wallT * 2 + 4);
             const innerH = Math.max(120, this._tableH - this._wallT * 2 + 4);
             floor.setPosition(0, 0, 0);
-            floor.getComponent(UITransform)?.setContentSize(innerW, innerH)
-                ?? floor.addComponent(UITransform).setContentSize(innerW, innerH);
-            const fg = floor.getComponent(Graphics) ?? floor.addComponent(Graphics);
+            floor.addComponent(UITransform).setContentSize(innerW, innerH);
+            const fg = floor.addComponent(Graphics);
             this._drawFlatTopDownFloor(fg, innerW, innerH, theme);
+            if (isTilesetBiome) {
+                this._mountTiledSurface(floor, innerW, innerH, theme);
+            }
             this._floorNode = floor;
         }
     }
 
+    /** Tile the kibbitz biome floor sprite at low contrast inside a clipped rect so coins pop clearly. */
+    private _mountTiledSurface(floor: Node, innerW: number, innerH: number, biome: ArenaBiome): void {
+        const maskNode = new Node('TileSurfaceClip');
+        maskNode.layer = floor.layer;
+        floor.addChild(maskNode);
+        maskNode.addComponent(UITransform).setContentSize(innerW, innerH);
+        const mask = maskNode.addComponent(Mask);
+        mask.type = Mask.Type.GRAPHICS_RECT;
+
+        const gridRoot = new Node('TileGrid');
+        gridRoot.layer = floor.layer;
+        maskNode.addChild(gridRoot);
+        gridRoot.addComponent(UITransform).setContentSize(innerW, innerH);
+
+        const tileSize = 80;
+        const cols = Math.ceil(innerW / tileSize) + 1;
+        const rows = Math.ceil(innerH / tileSize) + 1;
+        const startX = -((cols - 1) * tileSize) * 0.5;
+        const startY = -((rows - 1) * tileSize) * 0.5;
+
+        const tileTint = biome === 'castle'
+            ? new Color(138, 144, 158, 224)
+            : biome === 'jungle'
+                ? new Color(148, 134, 118, 220)
+                : new Color(132, 126, 136, 230);
+
+        const tilePath = `textures/tileset/${biome}/terrain-46/spriteFrame`;
+        resources.load(tilePath, SpriteFrame, (err, sf) => {
+            if (err || !sf || !gridRoot.isValid) return;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const t = new Node(`T_${c}_${r}`);
+                    t.layer = floor.layer;
+                    gridRoot.addChild(t);
+                    t.setPosition(startX + c * tileSize, startY + r * tileSize, 0);
+                    t.addComponent(UITransform).setContentSize(tileSize + 1, tileSize + 1);
+                    const sp = t.addComponent(Sprite);
+                    sp.sizeMode = Sprite.SizeMode.CUSTOM;
+                    sp.spriteFrame = sf;
+                    sp.color = tileTint;
+                }
+            }
+            // Soft dark low-contrast wash on top so coins & trajectories pop effortlessly
+            const wash = new Node('TileContrastWash');
+            wash.layer = floor.layer;
+            maskNode.addChild(wash);
+            wash.addComponent(UITransform).setContentSize(innerW, innerH);
+            const wg = wash.addComponent(Graphics);
+            wg.fillColor = new Color(13, 16, 21, 74);
+            wg.rect(-innerW / 2, -innerH / 2, innerW, innerH);
+            wg.fill();
+            // Subtle warm center pool
+            wg.fillColor = biome === 'volcano'
+                ? new Color(255, 138, 60, 14)
+                : new Color(230, 190, 110, 10);
+            wg.ellipse(0, 0, innerW * 0.36, innerH * 0.36);
+            wg.fill();
+            // Soft inner-rail depth vignette
+            wg.strokeColor = new Color(8, 10, 14, 72);
+            wg.lineWidth = 18;
+            wg.rect(-innerW / 2 + 9, -innerH / 2 + 9, innerW - 18, innerH - 18);
+            wg.stroke();
+        });
+    }
+
     /**
-     * Draw a 100% flat 90-degree top-down matte sand/stone arena surface with subtle natural
-     * tabletop lighting and fine tactile grain specks (no side-view horizon or wall illusion).
+     * Draw a 100% flat 90-degree top-down matte stone/plank arena surface (instant fallback while tiles load).
      */
     private _drawFlatTopDownFloor(g: Graphics, w: number, h: number, theme: ParallaxTheme): void {
         g.clear();
         const hw = w * 0.5;
         const hh = h * 0.5;
 
-        // Theme-matched translucent frosted tabletop (~42% opacity) so the parallax art clearly shows through!
-        const baseColor = theme === 'sunset'
-            ? new Color(36, 40, 50, 108)
-            : theme === 'desert'
-                ? new Color(214, 178, 132, 108)
-                : new Color(202, 180, 152, 108);
+        const baseColor = theme === 'castle'
+            ? new Color(34, 38, 48, 245)
+            : theme === 'jungle'
+                ? new Color(46, 40, 34, 245)
+                : theme === 'volcano'
+                    ? new Color(32, 28, 34, 245)
+                    : theme === 'sunset'
+                        ? new Color(36, 40, 50, 108)
+                        : theme === 'desert'
+                            ? new Color(214, 178, 132, 108)
+                            : new Color(202, 180, 152, 108);
 
         g.fillColor = baseColor;
         g.rect(-hw, -hh, w, h);

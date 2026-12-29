@@ -435,7 +435,174 @@ export class UITweens {
         setTimeout(release, 8000);
     }
 
-    public static coinWipe(host: Node, onDone: () => void, dur = 0.4): void {
+    /** Obsidian matte used for every scene hand-off (matches the landscape fintech shell + dark arena). */
+    public static readonly MATTE = new Color(13, 16, 21, 255);
+
+    /** cubic-bezier(0.22, 1, 0.36, 1) as a Cocos tween easing function. */
+    public static easeOutExpoSoft(k: number): number {
+        const x1 = 0.22, y1 = 1, x2 = 0.36, y2 = 1;
+        const bx = (t: number) => 3 * x1 * t * (1 - t) * (1 - t) + 3 * x2 * t * t * (1 - t) + t * t * t;
+        const by = (t: number) => 3 * y1 * t * (1 - t) * (1 - t) + 3 * y2 * t * t * (1 - t) + t * t * t;
+        let lo = 0, hi = 1, t = k;
+        for (let i = 0; i < 18; i++) {
+            t = (lo + hi) / 2;
+            if (bx(t) < k) lo = t; else hi = t;
+        }
+        return by(t);
+    }
+
+    private static _revealing = false;
+    private static _revealWaiters: (() => void)[] = [];
+    /** True while a scene is still fading in from the matte (gameplay timers should hold). */
+    public static get isRevealing(): boolean {
+        return this._revealing;
+    }
+    /** Run `cb` once the current scene entry fade finishes (immediately if none is running). */
+    public static whenRevealed(cb: () => void): void {
+        if (!this._revealing) { cb(); return; }
+        this._revealWaiters.push(cb);
+    }
+
+    /** Content nodes of the Canvas that owns `host` (cameras and transition shields excluded). */
+    private static _sceneContent(host: Node): Node[] {
+        let canvas: Node | null = host;
+        while (canvas && !canvas.getComponent('cc.Canvas')) canvas = canvas.parent;
+        const root = canvas ?? host;
+        return root.children.filter((c) => c?.isValid && c.active
+            && !c.getComponent('cc.Camera')
+            && c.name !== 'SceneMatte' && c.name !== 'SceneFadeVeil');
+    }
+
+    /** Full-screen matte Graphics on the host's Canvas, always top sibling. */
+    private static _matte(host: Node): Graphics | null {
+        let canvas: Node | null = host;
+        while (canvas && !canvas.getComponent('cc.Canvas')) canvas = canvas.parent;
+        const root = canvas ?? host;
+        if (!root?.isValid) return null;
+        let n = root.getChildByName('SceneMatte');
+        if (!n) {
+            n = new Node('SceneMatte');
+            n.layer = root.layer;
+            root.addChild(n);
+            n.addComponent(UITransform).setContentSize(8000, 8000);
+            n.addComponent(Graphics);
+        }
+        n.setSiblingIndex(root.children.length - 1);
+        return n.getComponent(Graphics);
+    }
+
+    /**
+     * Scene exit (200ms): obsidian matte fades in over the UI while the outgoing
+     * content scales 1.0 -> 1.03 (ease-out). `onDone` (loadScene) fires at 100% opacity,
+     * so the next scene mounts underneath a fully covered screen.
+     */
+    public static matteExit(host: Node, onDone: () => void, dur = 0.2): void {
+        if (this._navigating) return;
+        this._lockNavigation();
+        if (!host?.isValid) { onDone(); return; }
+        let fired = false;
+        const fire = () => {
+            if (fired) return;
+            fired = true;
+            onDone();
+        };
+        setTimeout(fire, dur * 1000 + 300);
+        try {
+            const g = this._matte(host);
+            this.fadeBackdrop(g, 0, 0, this.MATTE);
+            this.fadeBackdrop(g, 255, dur, this.MATTE);
+            for (const c of this._sceneContent(host)) {
+                Tween.stopAllByTarget(c);
+                const s = c.scale.clone();
+                tween(c).to(dur, { scale: new Vec3(s.x * 1.03, s.y * 1.03, s.z) }, { easing: 'quadOut' }).start();
+            }
+            tween(host).delay(dur).call(() => fire()).start();
+        } catch (e) {
+            console.warn('[UITweens] matteExit fell back to direct navigation', e);
+            fire();
+        }
+    }
+
+    /**
+     * Scene entry (250ms): starts fully covered by the matte on frame 0, then fades it out
+     * while content eases 1.02 -> 1.0 with cubic-bezier(0.22, 1, 0.36, 1).
+     * Call from onLoad() to cover immediately, then call the returned `reveal()` once the
+     * scene finished building (or pass autoReveal=true to reveal on the next frame).
+     */
+    public static matteEnter(host: Node, autoReveal = true, dur = 0.25): () => void {
+        const g = this._matte(host);
+        this.fadeBackdrop(g, 255, 0, this.MATTE);
+        this._revealing = true;
+        let done = false;
+        const finish = () => {
+            this._revealing = false;
+            const waiters = this._revealWaiters.splice(0);
+            for (const w of waiters) {
+                try { w(); } catch (e) { console.warn('[UITweens] reveal waiter failed', e); }
+            }
+        };
+        const reveal = () => {
+            if (done) return;
+            done = true;
+            if (!host?.isValid || !g?.isValid) { finish(); return; }
+            g.node.setSiblingIndex(g.node.parent ? g.node.parent.children.length - 1 : 0);
+            for (const c of this._sceneContent(host)) {
+                Tween.stopAllByTarget(c);
+                const s = c.scale.clone();
+                c.setScale(s.x * 1.02, s.y * 1.02, s.z);
+                tween(c).to(dur, { scale: s }, { easing: (k: number) => UITweens.easeOutExpoSoft(k) }).start();
+            }
+            this.fadeBackdrop(g, 0, dur, this.MATTE);
+            setTimeout(() => {
+                if (g?.isValid) g.node.destroy();
+                finish();
+            }, dur * 1000 + 30);
+        };
+        // Hard fallback: never leave a scene stuck behind the matte.
+        setTimeout(reveal, 1500);
+        if (autoReveal) setTimeout(reveal, 34);
+        return reveal;
+    }
+
+    /**
+     * 250ms crossfade + 12px slide for in-scene panel/tab switches (Home / Vault / Levels / Codex).
+     * `outgoing` fades out & slides left, `incoming` fades in from +12px.
+     */
+    public static panelSwap(outgoing: Node | null, incoming: Node | null, dur = 0.25): void {
+        const half = dur / 2;
+        if (outgoing?.isValid && outgoing !== incoming) {
+            const op = outgoing.getComponent(UIOpacity) ?? outgoing.addComponent(UIOpacity);
+            const p = outgoing.position.clone();
+            Tween.stopAllByTarget(op);
+            Tween.stopAllByTarget(outgoing);
+            tween(op).to(half, { opacity: 0 }, { easing: 'quadIn' }).call(() => {
+                if (!outgoing.isValid) return;
+                outgoing.active = false;
+                op.opacity = 255;
+                outgoing.setPosition(p);
+            }).start();
+            tween(outgoing).to(half, { position: new Vec3(p.x - 12, p.y, p.z) }).start();
+        }
+        if (incoming?.isValid) {
+            incoming.active = true;
+            const op = incoming.getComponent(UIOpacity) ?? incoming.addComponent(UIOpacity);
+            const p = incoming.position.clone();
+            Tween.stopAllByTarget(op);
+            Tween.stopAllByTarget(incoming);
+            op.opacity = 0;
+            incoming.setPosition(p.x + 12, p.y, p.z);
+            tween(op).delay(outgoing ? half * 0.6 : 0).to(dur, { opacity: 255 }, { easing: (k: number) => UITweens.easeOutExpoSoft(k) }).start();
+            tween(incoming).delay(outgoing ? half * 0.6 : 0).to(dur, { position: p }, { easing: (k: number) => UITweens.easeOutExpoSoft(k) }).start();
+        }
+    }
+
+    /** Legacy name kept for every call site: now the 200ms obsidian matte exit (no white/gold flash). */
+    public static coinWipe(host: Node, onDone: () => void, _dur = 0.4): void {
+        this.matteExit(host, onDone);
+    }
+
+    /** Previous spinning-coin wipe, kept for optional celebratory use. */
+    public static spinningCoinWipe(host: Node, onDone: () => void, dur = 0.4): void {
         // A second tap during the wipe would queue a second loadScene (and flip GameScene.mode).
         if (this._navigating) return;
         this._lockNavigation();

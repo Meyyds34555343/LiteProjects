@@ -27,6 +27,20 @@ export class ScMobileTheme {
     public static readonly RED = new Color(235, 68, 88, 255);
     public static readonly GOLD = new Color(255, 206, 56, 255);
 
+    // ---- Landscape fintech DARK tokens (same values as UI/FintechTheme.ts; menus are dark-only) ----
+    public static readonly FT_BG = new Color(13, 16, 21, 255);          // #0D1015
+    public static readonly FT_CARD = new Color(21, 26, 34, 255);        // #151A22
+    public static readonly FT_CARD_GLASS = new Color(21, 26, 34, 235);  // #151A22 @ ~92%
+    public static readonly FT_RAISED = new Color(27, 33, 43, 255);      // #1B212B
+    public static readonly FT_BORDER = new Color(255, 255, 255, 26);    // rgba(255,255,255,0.10)
+    public static readonly FT_TEXT = new Color(232, 234, 237, 255);     // #E8EAED
+    public static readonly FT_MUTED = new Color(139, 147, 161, 255);    // #8B93A1
+    public static readonly FT_GOLD = new Color(230, 168, 23, 255);      // #E6A817
+    public static readonly FT_SUCCESS = new Color(34, 197, 94, 255);    // #22C55E
+    public static readonly FT_DANGER = new Color(248, 113, 113, 255);   // #F87171
+    /** Fixed-width digit font stack for numeric labels (tabular-nums substitute). */
+    public static readonly FT_MONO = 'Menlo, Consolas, "SF Mono", "Roboto Mono", "Courier New", monospace';
+
     /** Draw a crisp SC Mobile rounded pill/card with optional top emerald/blue accent strip. */
     public static drawCard(
         g: Graphics,
