@@ -1,6 +1,6 @@
 # CoinDuel — Google Play Store Listing & Submission Kit
 
-Use this file to copy-paste every required field into **Google Play Console**.
+Copy-paste every required field into **Google Play Console**. All accompanying graphics, screenshots, Data Safety CSV, and Android `.aab` build configs live in `docs/google-play/` and `CoinDuel2D/tools/`.
 
 ---
 
@@ -8,83 +8,87 @@ Use this file to copy-paste every required field into **Google Play Console**.
 - **App Name:** `CoinDuel`
 - **Package Name (Application ID):** `com.shadowcandle.coinduel`
 - **App / Game:** `Game`
-- **Category:** `Arcade` *(or `Puzzle`)*
+- **Category:** `Arcade` *(secondary tag: `Puzzle`, `Strategy`, `Casual`)*
 - **Free or Paid:** `Free`
-- **Privacy Policy URL:** `https://meyyds34555343.github.io/LiteProjects/privacy.html` *(host `docs/privacy.html` via GitHub Pages or your studio domain)*
+- **Privacy Policy URL:** `https://meyyds34555343.github.io/LiteProjects/privacy.html`
 
 ---
 
 ## 2. Store Listing Text (English — Default)
 
-### Short Description *(76 / 80 chars)*
+### Short Description *(78 / 80 chars)*
 ```
-Flick, aim, and trigger massive Chain Strikes in this hand-drawn coin game!
+Flick coins, shatter crates, trigger Chain Reactions & win 1-min Ladder duels!
 ```
 
 ### Full Description *(English)*
 ```
-Flick one coin. Shatter the whole board.
+Flick one coin. Trigger a Chain Reaction. Clear the board.
 
-CoinDuel is a tactile, hand-drawn coin-flicking arcade puzzle game set on a charming colored-pencil sketchbook tabletop. Pull back, line up your angle, and hit ONE coin cleanly — then watch matching meme coins inside its shape zone explode together in an instant Chain Strike!
+CoinDuel is a tactile 2D coin-flicking strategy & arcade game built for crisp landscape play. Aim off stone rails, smash destructible crates and explosive ember barrels, and watch matching coins detonate together in an instant Chain Reaction!
 
-WHY YOU'LL LOVE COINDUEL
-• Instant Chain Strikes: Every meme coin has its own clear pattern — Circle, Row, Cross, or Diamond. Hit the right target and shatter the entire cluster in one satisfying burst.
-• Precision 1-Coin Physics: Clean hits keep your combo alive, rail bank shots multiply your score (×2 / ×3), and red hitbox rings warn you before a 2-coin foul.
-• Level Mode: Hand-crafted Chain Strike puzzles with obstacles, mud traps, edge holes, and stage clear replays.
-• Ladder Mode vs. AI: Fast-paced turn-based duels with matching rules (same color or same meme), tactical Pass tokens, a shot clock, and climbable ranks from Bronze to Diamond.
-• Meme Codex: Collect and unlock meme coins as you play, listen to their voices, and discover each coin's special Chain Strike pattern.
-• Play Anywhere: Offline-friendly, crisp haptic feedback (toggleable anytime), and zero intrusive ads or paywalls.
+KEY FEATURES
+• Instant Chain Reactions: Every coin carries a unique link pattern — Circle, Row, Cross, or Diamond. Land a clean hit to shatter linked clusters together with glowing gold ⚡ CHAIN REACTION multipliers.
+• Destructible Dungeon Obstacles: Smash 2-hit Wooden Crates (+10 bonus, or 1-hit plow-through with DOGE BULLION), detonate 1-hit Ember Barrels for radial shockwaves & fire trails, slice through Fragile Crystals to extend combo windows, and bank off Spinning Saw Bumpers.
+• 20-Stage Level Mode: Conquer handcrafted puzzles across 3 themed biomes — Stone Dungeon, Mossy Planks, and Lava Forge — complete with built-in winning replays and star milestones.
+• 1-Minute Ranked Ladder (vs. AI): Fast-paced 60-second duels where the highest score at 0:00 wins! Match by color or meme, manage tactical Pass tokens, and climb from Bronze to Diamond.
+• Coin Vault & Upgrades: Earn CDU and Shards from victories to unlock and upgrade PEPE STRIKER (+Chain radius), DOGE BULLION (Heavy Impact & payout bonus), and CAT RICOCHET (Bank Shot & Ladder bonus).
+• Flexible Controls: Switch anytime between PULL (slingshot) and PUSH (direct swipe) aiming, plus a live Hitbox Scanner (SCAN) and toggleable haptics.
+• Pure Play: Offline-friendly, zero ads, zero paywalls, and no account required.
 
-Pull back. Find the sweet spot. Clear the table!
+Line up your shot. Smash the crates. Rule the table!
 ```
 
 ---
 
 ## 3. Store Listing Text (简体中文 — Optional Localization)
 
-### Short Description *(34 / 80 chars)*
+### Short Description *(36 / 80 chars)*
 ```
-手绘彩铅风弹币消除！一杆瞄准触发全屏形状连消，闯关与天梯对决停不下来！
+横屏物理弹币对决！击碎木箱与火药桶，触发全屏连消，1分钟天梯决胜负！
 ```
 
 ### Full Description *(简体中文)*
 ```
-拉动一枚硬币，一杆炸碎全场！
+弹出一枚硬币，引爆全屏连锁反应！
 
-《CoinDuel》是一款采用手绘彩铅素描风格的物理弹射连消游戏。向后拉动瞄准、精准撞击单枚硬币，触发每枚 Meme 硬币专属的搜索形状（圆形、横排矩形、十字、菱形），把范围内的同款硬币同步炸裂清除！
+《CoinDuel》是一款专为横屏打造的物理弹射策略街机游戏。精准借库反弹、击碎可破坏木箱与火药桶，一杆触发全屏 ⚡ CHAIN REACTION 连锁消除！
 
 核心亮点：
-• 形状连消（Chain Strike）：不用纠结硬币朝向，看准每枚币的专属消除形状，一杆触发全屏同步碎裂！
-• 精准弹射物理：支持库边反弹加倍（×2 / ×3）、实时碰撞圈预警防犯规，手感顺滑解压。
-• 闯关模式：从3秒上手连消教学到障碍、泥潭、桌边洞口与冰冻/击退等趣味机制，步步进阶。
-• 天梯对决：与 AI 轮流交锋，同色或同 Meme 才能击打，搭配限时出杆、战术让过（Pass）与段位晋升。
-• Meme 图鉴：收集解锁各具特色的 Meme 硬币与专属语音，离线也能随时畅玩，纯净无广告。
+• 连锁反应（Chain Reaction）：每枚硬币拥有专属连消形状（圆形、横排、十字、菱形），命中即可触发同款硬币同步炸裂！
+• 可破坏机关与三大主题：穿梭「石砖地牢」「苔藓木板」「熔岩锻炉」三大场景，击碎 2 血木箱（+10 分）、引爆火药桶冲击波与火焰轨迹、击穿脆弱水晶延长连消窗口、借锯轮高速反弹！
+• 20 关闯关模式：关卡自带通关演示回放与星级进度，步步进阶。
+• 1 分钟天梯对决（vs AI）：60 秒限时积分赛，时间归零时得分最高者获胜！支持同色/同 Meme 匹配与战术让过（Pass）。
+• 硬币金库与养成：赢取 CDU 与碎片，解锁并升级 PEPE STRIKER（连消范围）、DOGE BULLION（重击破箱与收益加成）、CAT RICOCHET（借库与天梯加成）。
+• 双操作模式：随时切换 PULL（弹弓拉射）与 PUSH（直推滑动），纯净无广告、离线畅玩。
 ```
 
 ---
 
 ## 4. Release Notes (`v1.0.0`, Version Code `1`)
-- **EN:** `Initial release of CoinDuel! Play handcrafted Chain Strike stages, climb Ladder ranks against AI, and collect meme coins in the Codex.`
-- **ZH:** `《CoinDuel》首个正式版本上线！体验形状连消闯关、天梯 AI 对决与 Meme 图鉴收集。`
+- **EN:** `Initial release of CoinDuel! Play 20 handcrafted stages across 3 biomes, compete in 1-minute Ranked Ladder duels against AI, smash destructible crates/barrels/crystals, and upgrade your Coin Vault.`
+- **ZH:** `《CoinDuel》首个正式版本上线！体验三大主题 20 道连消关卡、1 分钟天梯积分对决、可破坏木箱/火药桶/水晶机关以及硬币金库养成。`
 
 ---
 
 ## 5. Google Play Console Questionnaire Answers
 - **App Access:** All functionality is available without special access (no login required).
 - **Ads:** `No, my app does not contain ads.`
-- **In-App Purchases:** `No`
-- **Data Safety:**
-  - *Does your app collect or share any of the required user data types?* → **`No`**
-  - *(All saves stay local on the device; optional CDN asset sync is read-only.)*
-- **Content Rating (IARC):**
-  - Violence / Gore / Gambling / Chat / User-generated sharing / Purchases → **`No`** to all → rates **Everyone / PEGI 3**.
-- **Target Audience:** Recommend **`13–15, 16–17, 18+`** (unless you specifically want to go through Google's stricter Families Policy review).
+- **In-App Purchases:** `No` *(CDU & Shards are 100% earned in-game; no real-money transactions).*
+- **Data Safety:** Import `docs/google-play/DATA_SAFETY_CSV.csv` directly → **`No data collected`**, **`No data shared`**.
+- **Content Rating (IARC):** No violence/gore, no gambling, no user chat/UGC, no purchases → **Everyone / PEGI 3**.
+- **Target Audience:** **`13–15, 16–17, 18+`**.
 
 ---
 
 ## 6. Store Graphic Assets (in `docs/google-play/`)
-| Asset | File | Exact Spec | Status |
+| Asset | File | Spec | Status |
 |---|---|---|---|
 | **App Icon** | `docs/google-play/app_icon_512x512.png` | `512 × 512` PNG (opaque) | Ready |
 | **Feature Graphic** | `docs/google-play/feature_graphic_1024x500.png` | `1024 × 500` PNG (opaque) | Ready |
-| **Phone Screenshots** | *(capture 3–4 landscape 16:9 shots from Release build, Debug OFF)* | `1280 × 720` or `1920 × 1080` PNG/JPG | Capture on device / clean preview |
+| **Phone / Tablet Screenshots (16:9)** | `docs/google-play/screenshots/01..04_*.png` | `1280 × 720` PNG | Ready |
+| **Android Launcher Icons** | `CoinDuel2D/settings/icons/google-play/mipmap-*/ic_launcher.png` | `mdpi`..`xxxhdpi` | Ready |
+| **Data Safety CSV** | `docs/google-play/DATA_SAFETY_CSV.csv` | Play Console CSV | Ready |
+| **Privacy Policy** | `docs/privacy.html` | Hosted HTTPS URL | Ready |
+| **Android Build Preset** | `CoinDuel2D/tools/android-build-config.json` | Cocos 3.8.8 `.aab` API 36 | Ready |
+| **Keystore Helper** | `CoinDuel2D/tools/make-android-keystore.ps1` | RSA 2048 upload key | Ready |
